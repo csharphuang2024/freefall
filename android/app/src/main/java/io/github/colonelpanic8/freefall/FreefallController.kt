@@ -34,6 +34,7 @@ import io.github.colonelpanic8.freefall.skydive.SessionResult
 import io.github.colonelpanic8.freefall.skydive.SkydiveAgent
 import io.github.colonelpanic8.freefall.skydive.SkydiveSignaling
 import io.github.colonelpanic8.freefall.skydive.overlay.overlayPermissionGranted
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
