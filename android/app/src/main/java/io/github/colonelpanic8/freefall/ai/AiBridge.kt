@@ -51,7 +51,7 @@ internal class AiBridge(
                     baseUrl = config.baseUrl,
                     apiKey = config.apiKey.orEmpty(),
                     model = config.model,
-                    maxTokens = 1024,
+                    maxTokens = 2048,
                     vision = config.vision,
                 )
             }
@@ -460,7 +460,10 @@ internal class AiBridge(
             } else {
                 for (line in history) append("- ").append(line.take(240)).append('\n')
             }
-            append("\n请只输出一个 JSON 对象作为下一步。")
+            append("\n请只输出一个 JSON 对象作为下一步，不要输出思考过程。")
+            if (config.provider == AiProvider.LOCAL_GGUF) {
+                append(" /no_think")
+            }
         }
 
     private fun encodeJpeg(bitmap: Bitmap): String {
@@ -505,15 +508,17 @@ internal class AiBridge(
     )
 
     private fun parseModelReply(raw: String): ModelReply? {
-        val cleaned = raw.trim()
+        val withoutThinking = raw.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+        val cleaned = withoutThinking.ifBlank { raw.trim() }
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val json = cleaned.substring(start, end + 1)
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
         val say = (root["say"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty().take(4000)
-        val done = (root["done"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val actions = (root["actions"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val rawActions = root["actions"] as? JsonArray
+        val actions = rawActions?.mapNotNull { it as? JsonObject }.orEmpty()
+        val done = (root["done"] as? JsonPrimitive)?.booleanOrNull ?: (actions.isEmpty() && say.isNotBlank())
         return ModelReply(say, done, actions)
     }
 

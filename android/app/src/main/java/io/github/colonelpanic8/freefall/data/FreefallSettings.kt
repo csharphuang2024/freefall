@@ -45,7 +45,7 @@ data class SettingsSnapshot(
     val localModelPath: String = "",
     val localContextSize: Int = 4096,
     val localThreads: Int = 4,
-    val localMaxTokens: Int = 512,
+    val localMaxTokens: Int = 768,
     val aiMaxSteps: Int = 8,
 )
 
@@ -250,7 +250,7 @@ class FreefallSettings(
             localModelPath = prefs.getString(KEY_LOCAL_MODEL_PATH, "").orEmpty(),
             localContextSize = prefs.getInt(KEY_LOCAL_CONTEXT, 4096).coerceIn(1024, 32768),
             localThreads = prefs.getInt(KEY_LOCAL_THREADS, defaultThreads()).coerceIn(1, 16),
-            localMaxTokens = prefs.getInt(KEY_LOCAL_MAX_TOKENS, 512).coerceIn(64, 4096),
+            localMaxTokens = prefs.getInt(KEY_LOCAL_MAX_TOKENS, 768).coerceIn(64, 4096),
             aiMaxSteps = prefs.getInt(KEY_AI_MAX_STEPS, 8).coerceIn(1, 20),
         )
     }

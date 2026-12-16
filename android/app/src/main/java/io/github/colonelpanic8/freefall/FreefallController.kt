@@ -240,7 +240,7 @@ class FreefallController(
                 active = true,
                 phase = SessionPhase.CONNECTING,
                 statusLine = "正在启动 Freefall…",
-                micMuted = !settings.current.liveMic || !hasMicPermission(),
+                micMuted = settings.current.provider == AiProvider.CHATGPT && (!settings.current.liveMic || !hasMicPermission()),
             )
         activeJob =
             scope.launch {
@@ -339,7 +339,7 @@ class FreefallController(
                 state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
                 state.phase == SessionPhase.ACTING -> "正在操作 · Freefall"
                 state.phase == SessionPhase.THINKING -> "正在思考 · Freefall"
-                state.micMuted -> "麦克风关闭 · Freefall"
+                state.micMuted && settings.current.provider == AiProvider.CHATGPT -> "麦克风关闭 · Freefall"
                 settings.current.provider == AiProvider.CHATGPT -> "正在聆听 · Freefall"
                 else -> "$providerName 控制中 · Freefall"
             }

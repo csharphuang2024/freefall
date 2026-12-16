@@ -25,8 +25,8 @@ internal data class AiConfig(
     val localMaxTokens: Int = 512,
     val maxSteps: Int = 8,
 ) {
-    val maxHistoryLines: Int get() = if (provider == AiProvider.LOCAL_GGUF) 8 else 20
-    val maxUiChars: Int get() = if (provider == AiProvider.LOCAL_GGUF) 2800 else 9000
+    val maxHistoryLines: Int get() = if (provider == AiProvider.LOCAL_GGUF) 6 else 20
+    val maxUiChars: Int get() = if (provider == AiProvider.LOCAL_GGUF) 2200 else 9000
     val sendsImages: Boolean get() = provider == AiProvider.DEEPSEEK && vision
 }
 
