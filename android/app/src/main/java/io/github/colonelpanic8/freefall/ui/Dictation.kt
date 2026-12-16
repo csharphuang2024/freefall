@@ -43,7 +43,7 @@ internal fun dictationResult(
             results
                 ?.firstOrNull { it.isNotBlank() }
                 ?.let { DictationResult.Heard(it.trim()) }
-                ?: DictationResult.Failed("Speech recognition returned no words. Try again.")
+                ?: DictationResult.Failed("语音识别没有返回文字，请重试。")
         }
 
         Activity.RESULT_CANCELED -> {
@@ -51,18 +51,18 @@ internal fun dictationResult(
         }
 
         RecognizerIntent.RESULT_NO_MATCH -> {
-            DictationResult.Failed("Speech recognition did not catch any words. Try again.")
+            DictationResult.Failed("语音识别没有听清任何内容，请重试。")
         }
 
         RecognizerIntent.RESULT_NETWORK_ERROR -> {
-            DictationResult.Failed("Speech recognition needs a network connection.")
+            DictationResult.Failed("语音识别需要网络连接。")
         }
 
         RecognizerIntent.RESULT_AUDIO_ERROR -> {
-            DictationResult.Failed("Speech recognition could not record audio.")
+            DictationResult.Failed("语音识别无法录制音频。")
         }
 
         else -> {
-            DictationResult.Failed("Speech recognition failed ($resultCode).")
+            DictationResult.Failed("语音识别失败（$resultCode）。")
         }
     }

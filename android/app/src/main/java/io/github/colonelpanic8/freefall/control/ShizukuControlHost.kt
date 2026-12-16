@@ -152,6 +152,17 @@ class ShizukuControlHost(
         }
     }
 
+    suspend fun uiDumpTree(): String? =
+        runCatching {
+            val raw = command("ui/dump", JsonObject(emptyMap()))
+            val reply = Json.parseToJsonElement(raw).jsonObject
+            if (reply["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                reply["tree"]?.jsonPrimitive?.contentOrNull
+            } else {
+                null
+            }
+        }.getOrNull()
+
     fun asTransport(): ScreenTransport =
         object : ScreenTransport {
             override suspend fun command(command: PortalCommand) {
@@ -216,12 +227,12 @@ class ShizukuControlHost(
         }
 
     companion object {
-        const val NOT_INSTALLED = "Shizuku is not installed. Install and start Shizuku to let Freefall control the screen."
-        const val SERVER_STOPPED = "Shizuku is not running. Start it in Shizuku, then return to Freefall."
-        const val PERMISSION_DENIED = "Shizuku access was denied. Allow Freefall in Shizuku before trying again."
-        const val SURFACE_REQUIRED = "Open Freefall once to allow Shizuku access."
-        const val ALLOWED = "Shizuku is running and Freefall is allowed."
-        const val NOT_ALLOWED = "Shizuku is running, but Freefall has not been allowed yet."
+        const val NOT_INSTALLED = "未安装 Shizuku。安装并启动 Shizuku 后即可让 Freefall 控制屏幕。"
+        const val SERVER_STOPPED = "Shizuku 未运行。请在 Shizuku 中启动后返回 Freefall。"
+        const val PERMISSION_DENIED = "Shizuku 权限被拒绝。请先在 Shizuku 中允许 Freefall 再试。"
+        const val SURFACE_REQUIRED = "请先打开 Freefall 一次以允许 Shizuku 访问。"
+        const val ALLOWED = "Shizuku 正在运行，已允许 Freefall。"
+        const val NOT_ALLOWED = "Shizuku 正在运行，但尚未允许 Freefall。"
 
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PERMISSION_REQUEST_CODE = 62119

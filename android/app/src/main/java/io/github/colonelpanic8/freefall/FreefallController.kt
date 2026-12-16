@@ -4,13 +4,18 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import io.github.colonelpanic8.freefall.auth.ChatGptAccount
 import io.github.colonelpanic8.freefall.auth.ChatGptAccountStore
 import io.github.colonelpanic8.freefall.auth.ChatGptSignIn
 import io.github.colonelpanic8.freefall.auth.SignInState
+import io.github.colonelpanic8.freefall.ai.AiConfig
 import io.github.colonelpanic8.freefall.auth.SubscriptionAccess
+import io.github.colonelpanic8.freefall.data.AiProvider
+import io.github.colonelpanic8.freefall.data.ModelImportState
 import io.github.colonelpanic8.freefall.control.PortalClient
 import io.github.colonelpanic8.freefall.control.PortalHealth
 import io.github.colonelpanic8.freefall.control.ScreenControlStatus
@@ -29,7 +34,6 @@ import io.github.colonelpanic8.freefall.skydive.SessionResult
 import io.github.colonelpanic8.freefall.skydive.SkydiveAgent
 import io.github.colonelpanic8.freefall.skydive.SkydiveSignaling
 import io.github.colonelpanic8.freefall.skydive.overlay.overlayPermissionGranted
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +42,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.File
 
 data class SessionUiState(
     val active: Boolean = false,
@@ -70,6 +76,9 @@ class FreefallController(
 
     private val mutableScreenControl = MutableStateFlow(ScreenControlStatus())
     val screenControl: StateFlow<ScreenControlStatus> = mutableScreenControl.asStateFlow()
+
+    private val mutableModelImport = MutableStateFlow<ModelImportState>(ModelImportState.Idle)
+    val modelImport: StateFlow<ModelImportState> = mutableModelImport.asStateFlow()
 
     val account: StateFlow<ChatGptAccount?> = accountStore.account
     val signInState: StateFlow<SignInState> = signInHelper.state
@@ -130,6 +139,84 @@ class FreefallController(
         mutableSession.value = mutableSession.value.copy(errorBanner = null)
     }
 
+    fun providerProblem(): String? =
+        when (settings.current.provider) {
+            AiProvider.CHATGPT -> if (!accountStore.signedIn) "请先登录 ChatGPT。" else null
+            AiProvider.DEEPSEEK -> when {
+                settings.deepSeekKey().isNullOrBlank() -> "请先在设置中填写 DeepSeek API Key。"
+                settings.current.deepSeekBaseUrl.isBlank() -> "请填写 DeepSeek 接口地址。"
+                settings.current.deepSeekModel.isBlank() -> "请填写 DeepSeek 模型名称。"
+                else -> null
+            }
+
+            AiProvider.LOCAL_GGUF -> {
+                val path = settings.current.localModelPath
+                if (path.isBlank() || !File(path).isFile) "请先在设置中选择并导入本地 GGUF 模型文件。" else null
+            }
+        }
+
+    fun importLocalModel(uri: Uri) {
+        scope.launch {
+            mutableModelImport.value = ModelImportState.Busy(null)
+            try {
+                val imported = withContext(Dispatchers.IO) { copyLocalModel(uri) }
+                settings.setLocalModel(imported.path, imported.name)
+                mutableModelImport.value = ModelImportState.Done(imported.name)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableModelImport.value = ModelImportState.Failed(error.message ?: "导入模型失败。")
+            }
+        }
+    }
+
+    private class ImportedModel(
+        val path: String,
+        val name: String,
+    )
+
+    private fun copyLocalModel(uri: Uri): ImportedModel {
+        val resolver = app.applicationContext.contentResolver
+        val displayName =
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "model.gguf"
+        val dir = File(app.applicationContext.filesDir, "models").apply { mkdirs() }
+        val target = File(dir, "freefall.gguf")
+        val temp = File(dir, "freefall.gguf.part")
+        val total = runCatching { resolver.openAssetFileDescriptor(uri, "r")?.length ?: -1L }.getOrDefault(-1L)
+        var copied = 0L
+        resolver.openInputStream(uri)?.use { input ->
+            temp.outputStream().use { output ->
+                val buffer = ByteArray(1 shl 20)
+                var lastReport = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    copied += read
+                    if (total > 0 && copied - lastReport > (16L shl 20)) {
+                        lastReport = copied
+                        mutableModelImport.value = ModelImportState.Busy((copied.toFloat() / total).coerceIn(0f, 1f))
+                    }
+                }
+                output.flush()
+            }
+        } ?: throw IllegalStateException("无法读取所选文件。")
+        if (temp.length() < 1024 * 1024) {
+            temp.delete()
+            throw IllegalStateException("所选文件太小或不是有效的 GGUF 模型。")
+        }
+        if (target.exists()) target.delete()
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+        return ImportedModel(target.absolutePath, displayName)
+    }
+
     fun startOrFollowUp(
         prompt: String?,
         returnToSharedApp: () -> Unit,
@@ -143,15 +230,15 @@ class FreefallController(
             returnToSharedApp()
             return
         }
-        if (!accountStore.signedIn) {
-            mutableSession.value = mutableSession.value.copy(errorBanner = "Sign in to ChatGPT before starting Freefall.")
+        providerProblem()?.let { problem ->
+            mutableSession.value = mutableSession.value.copy(errorBanner = problem)
             return
         }
         mutableSession.value =
             SessionUiState(
                 active = true,
                 phase = SessionPhase.CONNECTING,
-                statusLine = "Starting Freefall…",
+                statusLine = "正在启动 Freefall…",
                 micMuted = !settings.current.liveMic || !hasMicPermission(),
             )
         activeJob =
@@ -161,7 +248,7 @@ class FreefallController(
                     mutableSession.value =
                         SessionUiState(
                             active = false,
-                            errorBanner = "Android did not allow Freefall to run in the background.",
+                            errorBanner = "Android 不允许 Freefall 在后台运行。",
                         )
                     return@launch
                 }
@@ -230,23 +317,38 @@ class FreefallController(
 
     fun isSessionActive(): Boolean = mutableSession.value.active
 
-    fun wantsMicrophone(): Boolean = settings.current.liveMic && hasMicPermission() && mutableSession.value.active
+    fun wantsMicrophone(): Boolean =
+        settings.current.provider == AiProvider.CHATGPT &&
+            settings.current.liveMic &&
+            hasMicPermission() &&
+            mutableSession.value.active
 
     fun notificationSnapshot(): NotificationSnapshot {
         val state = mutableSession.value
         val paused = backgroundSince.value == null
+        val providerName =
+            when (settings.current.provider) {
+                AiProvider.CHATGPT -> "ChatGPT"
+                AiProvider.DEEPSEEK -> "DeepSeek"
+                AiProvider.LOCAL_GGUF -> "本地模型"
+            }
         val title =
             when {
-                paused -> "Paused · open in Freefall"
-                state.phase == SessionPhase.CONNECTING -> "Connecting · Freefall"
-                state.phase == SessionPhase.ACTING -> "Acting · Freefall"
-                state.micMuted -> "Mic off · Freefall"
-                else -> "Listening · Freefall"
+                paused -> "已暂停 · 打开 Freefall"
+                state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
+                state.phase == SessionPhase.ACTING -> "正在操作 · Freefall"
+                state.phase == SessionPhase.THINKING -> "正在思考 · Freefall"
+                state.micMuted -> "麦克风关闭 · Freefall"
+                settings.current.provider == AiProvider.CHATGPT -> "正在聆听 · Freefall"
+                else -> "$providerName 控制中 · Freefall"
             }
         val details =
             when {
-                paused -> state.latestReply ?: "Sharing paused while Freefall is open."
-                else -> state.latestReply ?: state.statusLine.ifBlank { "Sharing your screen with Skydive." }
+                paused -> state.latestReply ?: "Freefall 在前台时已暂停。"
+                else ->
+                    state.latestReply ?: state.statusLine.ifBlank {
+                        if (settings.current.provider == AiProvider.CHATGPT) "正在向 Skydive 共享屏幕。" else "正在通过 $providerName 控制手机。"
+                    }
             }
         return NotificationSnapshot(
             title = title,
@@ -262,9 +364,10 @@ class FreefallController(
 
     private fun microphoneProblem(): String? =
         when {
-            !settings.current.liveMic -> "The microphone is off in Freefall."
-            !hasMicPermission() -> "Allow Freefall to use the microphone."
-            FreefallService.microphoneRefused -> "Android did not allow background microphone access."
+            settings.current.provider != AiProvider.CHATGPT -> null
+            !settings.current.liveMic -> "Freefall 中已关闭麦克风。"
+            !hasMicPermission() -> "请允许 Freefall 使用麦克风。"
+            FreefallService.microphoneRefused -> "Android 不允许后台使用麦克风。"
             else -> null
         }
 
@@ -276,10 +379,18 @@ class FreefallController(
                     if (err == null) routeErrors.remove(name) else routeErrors[name] = err
                 }
                 if (name == "portal") {
-                    ScreenRoute(name, portalClient(), ::portalProblem, report)
+                    ScreenRoute(name = name, transport = portalClient(), problem = ::portalProblem, report = report)
                 } else {
                     val host = shizukuHost ?: return@mapNotNull null
-                    ScreenRoute(name, host.asTransport(), host::unavailableReason, report, host::videoFrame, supportsPinch = true)
+                    ScreenRoute(
+                        name = name,
+                        transport = host.asTransport(),
+                        problem = host::unavailableReason,
+                        report = report,
+                        capture = host::videoFrame,
+                        supportsPinch = true,
+                        uiDump = host::uiDumpTree,
+                    )
                 }
             }
         val signaling =
@@ -288,6 +399,32 @@ class FreefallController(
                 effort = current.effort,
                 replies = if (overlayPermissionGranted(app)) SkydiveSignaling.Replies.OVERLAY else SkydiveSignaling.Replies.IN_APP,
             )
+        val aiConfig =
+            when (current.provider) {
+                AiProvider.DEEPSEEK -> {
+                    AiConfig(
+                        provider = AiProvider.DEEPSEEK,
+                        apiKey = settings.deepSeekKey(),
+                        baseUrl = current.deepSeekBaseUrl,
+                        model = current.deepSeekModel,
+                        vision = current.deepSeekVision,
+                        maxSteps = current.aiMaxSteps,
+                    )
+                }
+
+                AiProvider.LOCAL_GGUF -> {
+                    AiConfig(
+                        provider = AiProvider.LOCAL_GGUF,
+                        localModelPath = current.localModelPath,
+                        localContextSize = current.localContextSize,
+                        localThreads = current.localThreads,
+                        localMaxTokens = current.localMaxTokens,
+                        maxSteps = current.aiMaxSteps,
+                    )
+                }
+
+                AiProvider.CHATGPT -> null
+            }
         return AndroidSkydiveSession(
             context = app,
             factory = webRtcFactory,
@@ -297,7 +434,11 @@ class FreefallController(
             backgroundSince = backgroundSince,
             microphone = ::microphoneProblem,
             unavailable = {
-                if (!accountStore.signedIn) "Freefall stopped because you signed out of ChatGPT." else null
+                if (current.provider == AiProvider.CHATGPT && !accountStore.signedIn) {
+                    "您已退出 ChatGPT 登录，Freefall 已停止。"
+                } else {
+                    null
+                }
             },
             onOpenApp = { openSettings ->
                 val intent =
@@ -311,13 +452,14 @@ class FreefallController(
             onMuteChanged = { muted ->
                 mutableSession.value = mutableSession.value.copy(micMuted = muted)
             },
+            ai = aiConfig,
         )
     }
 
     private fun portalClient() =
         PortalClient(
             port = settings.current.portalPort,
-            token = { settings.portalToken() ?: error("Save Portal's token in Freefall settings.") },
+            token = { settings.portalToken() ?: error("请在 Freefall 设置中保存 Portal 的令牌。") },
             client = portalHttp,
         )
 
@@ -328,16 +470,16 @@ class FreefallController(
 
     private suspend fun portalProblem(): String? =
         when (portalHealth()) {
-            null -> "Save Portal's token in settings to use Portal."
+            null -> "请在设置中保存 Portal 的令牌以使用 Portal。"
             PortalHealth.READY -> null
-            PortalHealth.UNAUTHORIZED -> "Portal rejected the saved token."
-            PortalHealth.UNREACHABLE -> "Portal is not responding on 127.0.0.1:${settings.current.portalPort}."
+            PortalHealth.UNAUTHORIZED -> "Portal 拒绝了已保存的令牌。"
+            PortalHealth.UNREACHABLE -> "Portal 在 127.0.0.1:${settings.current.portalPort} 上没有响应。"
         }
 
     private suspend fun probeShizukuRoute(): ScreenRouteStatus {
         val host = shizukuHost
         if (host == null) {
-            return ScreenRouteStatus("shizuku", "Shizuku", ScreenRouteStatus.Health.SETUP_NEEDED, "Requires Android 11 or later.")
+            return ScreenRouteStatus("shizuku", "Shizuku", ScreenRouteStatus.Health.SETUP_NEEDED, "需要 Android 11 或更高版本。")
         }
         val status = host.accessStatus()
         val lastErr = routeErrors["shizuku"]
@@ -364,7 +506,7 @@ class FreefallController(
                     "portal",
                     "Portal",
                     ScreenRouteStatus.Health.READY,
-                    "Connected on port ${settings.current.portalPort}.",
+                    "已连接端口 ${settings.current.portalPort}。",
                 )
             }
 

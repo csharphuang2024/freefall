@@ -29,6 +29,7 @@ android {
         version = release(37) { minorApiLevel = 1 }
     }
     buildToolsVersion = "37.0.0"
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "io.github.colonelpanic8.freefall"
@@ -36,6 +37,15 @@ android {
         targetSdk = 37
         versionCode = providers.environmentVariable("FREEFALL_VERSION_CODE").orNull?.toInt() ?: 3001
         versionName = providers.environmentVariable("FREEFALL_VERSION_NAME").orNull ?: "0.5.0-dev"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
     }
 
     if (configuredSigningValues.isNotEmpty()) {
@@ -69,6 +79,13 @@ android {
         aidl = true
         compose = true
         buildConfig = false
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     compileOptions {

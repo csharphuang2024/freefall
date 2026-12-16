@@ -56,8 +56,11 @@ interface SkydiveSession {
     /** Whether the active control route supports local @ff pinch-to-zoom gestures. */
     val supportsPinch: Boolean get() = false
 
+    /** True when DeepSeek or a local GGUF model drives this session instead of OpenAI Skydive. */
+    val isLocalAi: Boolean get() = false
+
     /** Why the user cannot be heard, or null while the microphone is streaming. */
-    val microphoneProblem: String? get() = "This session has no microphone."
+    val microphoneProblem: String? get() = "此会话没有麦克风。"
 
     /** A locally observed problem delivering the screen or microphone to the service. */
     val streamProblem: String? get() = null
@@ -66,7 +69,7 @@ interface SkydiveSession {
     val visibleSinceMillis: Long? get() = 0L
 
     /** Text can still be delivered in Freefall when the overlay is unavailable. */
-    val overlayProblem: String? get() = "Freefall is open".takeIf { visibleSinceMillis == null }
+    val overlayProblem: String? get() = "Freefall 在前台".takeIf { visibleSinceMillis == null }
 
     /** Service status labels are independent of positioned ink. */
     suspend fun showLabel(text: String?) {}
@@ -84,7 +87,7 @@ interface SkydiveSession {
     val frameAfterInput: Boolean get() = true
 
     /** Returns why nothing was drawn, or null once the mark is on screen. */
-    suspend fun draw(ink: SkydiveInk): String? = "Drawing is unavailable."
+    suspend fun draw(ink: SkydiveInk): String? = "标注不可用。"
 
     suspend fun connect(goal: String): SkydiveDisplay
 
@@ -110,4 +113,4 @@ class SkydiveRejected(
     val reason: String,
 ) : IllegalArgumentException(reason)
 
-class SkydiveDisconnected : SkydiveFailure("Skydive disconnected before reporting a result.")
+class SkydiveDisconnected : SkydiveFailure("Skydive 在报告结果前断开了连接。")

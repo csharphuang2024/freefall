@@ -127,7 +127,7 @@ class FreefallService : Service() {
     private fun tryPromote(mode: ServiceCoverage): Boolean {
         val content =
             host?.notificationSnapshot()
-                ?: NotificationSnapshot("Freefall · Connecting", "Sharing your screen", false, false, false)
+                ?: NotificationSnapshot("Freefall · 正在连接", "正在共享屏幕", false, false, false)
         val wantedMic = host?.wantsMicrophone() == true
         try {
             bind(buildNotification(content), mode, wantedMic)
@@ -202,7 +202,7 @@ class FreefallService : Service() {
                 .setShowWhen(false)
                 .setContentIntent(openIntent)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(0, "End Freefall", stopIntent)
+                .addAction(0, "结束 Freefall", stopIntent)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (!snapshot.pausedInApp && snapshot.canToggleMic) {
@@ -213,9 +213,9 @@ class FreefallService : Service() {
                     Intent(this, FreefallService::class.java).apply { action = ACTION_TOGGLE_MIC },
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
-            builder.addAction(0, if (snapshot.micMuted) "Unmute" else "Mute", muteIntent)
+            builder.addAction(0, if (snapshot.micMuted) "取消静音" else "静音", muteIntent)
         } else if (snapshot.pausedInApp) {
-            builder.addAction(0, "Open", openIntent)
+            builder.addAction(0, "打开", openIntent)
         }
         return builder.build()
     }
@@ -234,7 +234,7 @@ class FreefallService : Service() {
         if (promotion.value != null) promotion.value = ServiceCoverage.NONE
         gate.destroyed()
         if (unexpected) {
-            host?.onServiceStoppedUnexpectedly("Android stopped Freefall's background session service.")
+            host?.onServiceStoppedUnexpectedly("Android 停止了 Freefall 的后台会话服务。")
         }
         super.onDestroy()
     }
@@ -260,7 +260,7 @@ class FreefallService : Service() {
         private const val ACTION_UPGRADE = "io.github.colonelpanic8.freefall.UPGRADE"
         private const val ACTION_END = "io.github.colonelpanic8.freefall.END"
         private const val ACTION_TOGGLE_MIC = "io.github.colonelpanic8.freefall.TOGGLE_MIC"
-        private const val START_DENIED = "Android did not allow Freefall to keep running in the background."
+        private const val START_DENIED = "Android 不允许 Freefall 在后台继续运行。"
 
         @Volatile var microphoneRefused = false
             private set
@@ -271,8 +271,8 @@ class FreefallService : Service() {
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Live screen session", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown while Freefall is sharing your screen with Skydive."
+                NotificationChannel(CHANNEL_ID, "实时屏幕会话", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Freefall 会话运行期间显示的常驻通知。"
                 },
             )
         }

@@ -99,7 +99,7 @@ internal class SkydiveCommands(
                             require(count in 1..3)
                             ScreenCommand.Input(
                                 ScreenPrimitives.tap(point),
-                                "Tap (${point.x}, ${point.y})",
+                                "点击 (${point.x}, ${point.y})",
                                 count,
                                 visual = InputVisual.Tap(point),
                             )
@@ -109,7 +109,7 @@ internal class SkydiveCommands(
                             require(count == 1)
                             ScreenCommand.Input(
                                 ScreenPrimitives.swipe(point, point, ScreenPrimitives.LONG_PRESS_MS),
-                                "Long press",
+                                "长按",
                                 visual = InputVisual.Tap(point, longPress = true),
                             )
                         }
@@ -165,7 +165,7 @@ internal class SkydiveCommands(
                     val endPoint = screen(ScreenPoint(ex, ey))
                     ScreenCommand.Input(
                         ScreenPrimitives.swipe(startPoint, endPoint, 300),
-                        "Scroll",
+                        "滚动",
                         visual = InputVisual.Swipe(startPoint, endPoint, 300),
                     )
                 }
@@ -214,8 +214,7 @@ internal class SkydiveCommands(
 
                 "computer.confirm" -> {
                     throw SkydiveFailure(
-                        "Skydive asked for confirmation before continuing. Freefall cannot relay that yet, so the session stopped. " +
-                            "Check the phone.",
+                        "Skydive 请求确认后继续，但 Freefall 暂不支持转发确认，因此会话已停止。请检查手机。",
                     )
                 }
 
@@ -385,7 +384,7 @@ internal class SkydiveCommands(
         val endA = if (zoomIn) outerA else innerA
         val startB = if (zoomIn) innerB else outerB
         val endB = if (zoomIn) outerB else innerB
-        val label = if (zoomIn) "Zoom in" else "Zoom out"
+        val label = if (zoomIn) "放大" else "缩小"
         return ScreenCommand.Input(
             command = ScreenPrimitives.pinch(startA, endA, startB, endB, scale.durationMs),
             detail = "$label ($cx, $cy)",
@@ -396,7 +395,7 @@ internal class SkydiveCommands(
 
     private fun text(value: String): ScreenCommand.Input {
         require(value.isNotEmpty())
-        return ScreenCommand.Input(ScreenPrimitives.inputCommand(value, clear = false), "Type text")
+        return ScreenCommand.Input(ScreenPrimitives.inputCommand(value, clear = false), "输入文字")
     }
 
     fun clearInk() = ScreenCommand.Draw(ink.clear())
@@ -409,22 +408,22 @@ internal class SkydiveCommands(
         val endScreen = screen(end)
         val swipe = ScreenPrimitives.swipe(startScreen, endScreen, 350)
         cursor = end
-        return ScreenCommand.Input(swipe, "Drag", visual = InputVisual.Swipe(startScreen, endScreen, 350))
+        return ScreenCommand.Input(swipe, "拖动", visual = InputVisual.Swipe(startScreen, endScreen, 350))
     }
 
     private fun key(name: String): ScreenCommand.Input {
         val (action, detail) =
             when (name.lowercase()) {
-                "return", "enter" -> ScreenPrimitives.key(ScreenPrimitives.KEYCODE_ENTER) to "Enter"
-                "escape", "esc", "back" -> ScreenPrimitives.global(ScreenPrimitives.GLOBAL_BACK) to "Back"
-                "show_desktop", "home", "spotlight", "spotlight_window" -> ScreenPrimitives.global(ScreenPrimitives.GLOBAL_HOME) to "Home"
+                "return", "enter" -> ScreenPrimitives.key(ScreenPrimitives.KEYCODE_ENTER) to "回车"
+                "escape", "esc", "back" -> ScreenPrimitives.global(ScreenPrimitives.GLOBAL_BACK) to "返回"
+                "show_desktop", "home", "spotlight", "spotlight_window" -> ScreenPrimitives.global(ScreenPrimitives.GLOBAL_HOME) to "主页"
                 "space" -> return text(" ")
-                "delete", "backspace" -> ScreenPrimitives.key(67) to "Backspace"
+                "delete", "backspace" -> ScreenPrimitives.key(67) to "退格"
                 "tab" -> ScreenPrimitives.key(61) to "Tab"
-                "up", "arrowup" -> ScreenPrimitives.key(19) to "Up"
-                "down", "arrowdown" -> ScreenPrimitives.key(20) to "Down"
-                "left", "arrowleft" -> ScreenPrimitives.key(21) to "Left"
-                "right", "arrowright" -> ScreenPrimitives.key(22) to "Right"
+                "up", "arrowup" -> ScreenPrimitives.key(19) to "上"
+                "down", "arrowdown" -> ScreenPrimitives.key(20) to "下"
+                "left", "arrowleft" -> ScreenPrimitives.key(21) to "左"
+                "right", "arrowright" -> ScreenPrimitives.key(22) to "右"
                 else -> if (name.length == 1) return text(name) else invalid()
             }
         return ScreenCommand.Input(action, detail)
@@ -488,7 +487,7 @@ internal class SkydiveCommands(
 
     private fun JsonElement.number(): Double = (this as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() } ?: invalid()
 
-    private fun invalid(): Nothing = throw IllegalArgumentException("Unsupported or incomplete Skydive gesture")
+    private fun invalid(): Nothing = throw IllegalArgumentException("不支持或不完整的 Skydive 手势")
 
     private enum class PinchScale(
         val outerFraction: Double,

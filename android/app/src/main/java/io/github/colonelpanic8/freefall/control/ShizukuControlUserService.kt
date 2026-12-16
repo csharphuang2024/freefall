@@ -53,7 +53,6 @@ class ShizukuControlUserService : IDeviceControl.Stub() {
     ): String =
         session(timeoutMillis) { automation ->
             ShizukuPrimitives.run(automation, method, controlJson.parseToJsonElement(params).jsonObject)
-            buildJsonObject { put("ok", true) }
         }
 
     @Synchronized
@@ -86,8 +85,8 @@ class ShizukuControlUserService : IDeviceControl.Stub() {
         timeoutMillis: Long,
         block: (UiAutomation) -> T,
     ): T {
-        require(Process.myUid() == SHELL_UID) { "Device control must run as Android's shell user" }
-        require(timeoutMillis in 1..MAX_TIMEOUT_MILLIS) { "Invalid timeout" }
+        require(Process.myUid() == SHELL_UID) { "设备控制必须以 Android shell 用户运行" }
+        require(timeoutMillis in 1..MAX_TIMEOUT_MILLIS) { "超时时间无效" }
         pendingRelease?.cancel(false)
         val identity = Binder.clearCallingIdentity()
         try {

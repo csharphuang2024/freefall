@@ -20,7 +20,7 @@ data class ChatGptAccount(
     val description: String
         get() =
             listOfNotNull(
-                plan?.takeIf { it.isNotBlank() }?.let { "ChatGPT ${it.replaceFirstChar(Char::uppercase)}" } ?: "ChatGPT account",
+                plan?.takeIf { it.isNotBlank() }?.let { "ChatGPT ${it.replaceFirstChar(Char::uppercase)}" } ?: "ChatGPT 账号",
                 email?.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
 }

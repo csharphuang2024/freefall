@@ -28,13 +28,13 @@ interface ScreenTransport {
 
 class PortalCommandFailure(
     val detail: String,
-) : Exception("Screen control refused the command: $detail")
+) : Exception("屏幕控制拒绝了命令：$detail")
 
 enum class PortalHealth { READY, UNAUTHORIZED, UNREACHABLE }
 
 class CaptureRejected(
     val secure: Boolean,
-) : Exception("Screen capture was rejected.")
+) : Exception("屏幕截图被拒绝。")
 
 /** Same-phone loopback HTTP client for Portal. */
 class PortalClient(
@@ -142,7 +142,7 @@ class PortalClient(
         params: JsonObject? = null,
     ): ByteArray {
         val credential = token().trim()
-        check(credential.isNotBlank()) { "Provision the Portal bearer token in Freefall settings." }
+        check(credential.isNotBlank()) { "请在 Freefall 设置中填写 Portal 的 Bearer 令牌。" }
         val builder = Request.Builder().url(checkNotNull(origin.resolve(path))).header("Authorization", "Bearer $credential")
         if (params != null) builder.post(asciiJson(params).toRequestBody("application/json".toMediaType()))
         val call = http.newCall(builder.build())
@@ -154,7 +154,7 @@ class PortalClient(
                         call: Call,
                         e: IOException,
                     ) {
-                        continuation.resumeWithException(IOException("Portal did not respond on port $port (${e.javaClass.simpleName})"))
+                        continuation.resumeWithException(IOException("Portal 未在端口 $port 上响应（${e.javaClass.simpleName}）"))
                     }
 
                     override fun onResponse(
@@ -166,7 +166,7 @@ class PortalClient(
                                 response.use {
                                     check(it.isSuccessful) { "Portal HTTP ${it.code}" }
                                     val source = it.body.source()
-                                    check(!source.request(MAX_RESPONSE_BYTES + 1)) { "Portal response exceeds the byte limit" }
+                                    check(!source.request(MAX_RESPONSE_BYTES + 1)) { "Portal 响应超过了大小限制" }
                                     source.readByteArray()
                                 }
                             },

@@ -36,9 +36,9 @@ internal data class SkydiveMediaStats(
         localSignal: Boolean,
     ): String? =
         when {
-            sentFrames == 0L -> "No video sent"
-            listening && sentAudioPackets == 0L -> "No audio sent"
-            listening && !localSignal && hasAudioSignal == false -> "No microphone signal"
+            sentFrames == 0L -> "未发送视频"
+            listening && sentAudioPackets == 0L -> "未发送音频"
+            listening && !localSignal && hasAudioSignal == false -> "没有麦克风信号"
             else -> null
         }
 
@@ -126,7 +126,7 @@ internal class SkydivePeer(
 
     private val connection =
         factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), observer)
-            ?: throw SkydiveFailure("Android could not create the Skydive WebRTC connection.")
+            ?: throw SkydiveFailure("Android 无法创建 WebRTC 连接。")
     private val source = factory.createVideoSource(true)
     private val track = factory.createVideoTrack("freefall-screen", source)
     private val audioSource = factory.createAudioSource(MediaConstraints())
@@ -152,7 +152,7 @@ internal class SkydivePeer(
                 it.name.equals("rtx", true) || (it.name.equals("H264", true) && it.parameters["packetization-mode"] == "1")
             }
         if (codecs.none { it.name.equals("H264", true) } || video.setCodecPreferences(codecs).isError) {
-            throw SkydiveFailure("Freefall needs an H.264 screen encoder. WebRTC found none on this phone.")
+            throw SkydiveFailure("Freefall 需要 H.264 屏幕编码器，但这台手机上的 WebRTC 没有找到。")
         }
         val dc =
             connection.createDataChannel(
@@ -203,7 +203,7 @@ internal class SkydivePeer(
         val offer = createDescription { connection.createOffer(it, MediaConstraints()) }
         applyDescription { connection.setLocalDescription(it, offer) }
         withTimeoutOrNull(4_000) { gathered.await() }
-        val sdp = connection.localDescription?.description ?: throw SkydiveFailure("WebRTC did not produce a screen offer.")
+        val sdp = connection.localDescription?.description ?: throw SkydiveFailure("WebRTC 没有生成屏幕 offer。")
         val answer = signaler.answer(sdp, goal, display, supportsPinch)
         applyDescription { connection.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, answer)) }
         withTimeout(45_000) {

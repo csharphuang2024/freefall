@@ -18,6 +18,12 @@ enum class OverlayRestMode {
     PILL,
 }
 
+enum class AiProvider {
+    CHATGPT,
+    DEEPSEEK,
+    LOCAL_GGUF,
+}
+
 data class SettingsSnapshot(
     val liveMic: Boolean = true,
     val effort: String = "low",
@@ -30,6 +36,17 @@ data class SettingsSnapshot(
     val showInk: Boolean = true,
     val clearOnStop: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val provider: AiProvider = AiProvider.DEEPSEEK,
+    val hasDeepSeekKey: Boolean = false,
+    val deepSeekBaseUrl: String = "https://api.deepseek.com",
+    val deepSeekModel: String = "deepseek-chat",
+    val deepSeekVision: Boolean = false,
+    val localModelName: String = "",
+    val localModelPath: String = "",
+    val localContextSize: Int = 4096,
+    val localThreads: Int = 4,
+    val localMaxTokens: Int = 512,
+    val aiMaxSteps: Int = 8,
 )
 
 class FreefallSettings(
@@ -107,6 +124,72 @@ class FreefallSettings(
         mutable.value = mutable.value.copy(themeMode = mode)
     }
 
+    fun setProvider(provider: AiProvider) {
+        prefs.edit { putString(KEY_PROVIDER, provider.name) }
+        mutable.value = mutable.value.copy(provider = provider)
+    }
+
+    fun deepSeekKey(): String? = secrets.read(SECRET_DEEPSEEK_KEY)?.takeIf { it.isNotBlank() }
+
+    fun setDeepSeekKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) {
+            secrets.clear(SECRET_DEEPSEEK_KEY)
+        } else {
+            secrets.write(SECRET_DEEPSEEK_KEY, trimmed)
+        }
+        mutable.value = mutable.value.copy(hasDeepSeekKey = trimmed.isNotEmpty())
+    }
+
+    fun setDeepSeekBaseUrl(url: String) {
+        val clean = url.trim().ifEmpty { "https://api.deepseek.com" }
+        prefs.edit { putString(KEY_DEEPSEEK_BASE_URL, clean) }
+        mutable.value = mutable.value.copy(deepSeekBaseUrl = clean)
+    }
+
+    fun setDeepSeekModel(model: String) {
+        val clean = model.trim().ifEmpty { "deepseek-chat" }
+        prefs.edit { putString(KEY_DEEPSEEK_MODEL, clean) }
+        mutable.value = mutable.value.copy(deepSeekModel = clean)
+    }
+
+    fun setDeepSeekVision(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_DEEPSEEK_VISION, enabled) }
+        mutable.value = mutable.value.copy(deepSeekVision = enabled)
+    }
+
+    fun setLocalModel(path: String, name: String) {
+        prefs.edit {
+            putString(KEY_LOCAL_MODEL_PATH, path)
+            putString(KEY_LOCAL_MODEL_NAME, name)
+        }
+        mutable.value = mutable.value.copy(localModelPath = path, localModelName = name)
+    }
+
+    fun setLocalContextSize(size: Int) {
+        val clean = size.coerceIn(1024, 32768)
+        prefs.edit { putInt(KEY_LOCAL_CONTEXT, clean) }
+        mutable.value = mutable.value.copy(localContextSize = clean)
+    }
+
+    fun setLocalThreads(threads: Int) {
+        val clean = threads.coerceIn(1, 16)
+        prefs.edit { putInt(KEY_LOCAL_THREADS, clean) }
+        mutable.value = mutable.value.copy(localThreads = clean)
+    }
+
+    fun setLocalMaxTokens(tokens: Int) {
+        val clean = tokens.coerceIn(64, 4096)
+        prefs.edit { putInt(KEY_LOCAL_MAX_TOKENS, clean) }
+        mutable.value = mutable.value.copy(localMaxTokens = clean)
+    }
+
+    fun setAiMaxSteps(steps: Int) {
+        val clean = steps.coerceIn(1, 20)
+        prefs.edit { putInt(KEY_AI_MAX_STEPS, clean) }
+        mutable.value = mutable.value.copy(aiMaxSteps = clean)
+    }
+
     /** Per-orientation HUD pill anchor stored as UI state, not portable config. */
     fun loadHudPosition(landscape: Boolean): Pair<Boolean, Float>? {
         val prefix = if (landscape) "hud_land_" else "hud_port_"
@@ -143,6 +226,9 @@ class FreefallSettings(
         val theme =
             runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name).orEmpty()) }
                 .getOrDefault(ThemeMode.SYSTEM)
+        val provider =
+            runCatching { AiProvider.valueOf(prefs.getString(KEY_PROVIDER, AiProvider.DEEPSEEK.name).orEmpty()) }
+                .getOrDefault(AiProvider.DEEPSEEK)
         return SettingsSnapshot(
             liveMic = prefs.getBoolean(KEY_LIVE_MIC, true),
             effort = effort,
@@ -155,11 +241,31 @@ class FreefallSettings(
             showInk = prefs.getBoolean(KEY_SHOW_INK, true),
             clearOnStop = prefs.getBoolean(KEY_CLEAR_ON_STOP, true),
             themeMode = theme,
+            provider = provider,
+            hasDeepSeekKey = !deepSeekKey().isNullOrBlank(),
+            deepSeekBaseUrl = prefs.getString(KEY_DEEPSEEK_BASE_URL, "https://api.deepseek.com").orEmpty().ifBlank { "https://api.deepseek.com" },
+            deepSeekModel = prefs.getString(KEY_DEEPSEEK_MODEL, "deepseek-chat").orEmpty().ifBlank { "deepseek-chat" },
+            deepSeekVision = prefs.getBoolean(KEY_DEEPSEEK_VISION, false),
+            localModelName = prefs.getString(KEY_LOCAL_MODEL_NAME, "").orEmpty(),
+            localModelPath = prefs.getString(KEY_LOCAL_MODEL_PATH, "").orEmpty(),
+            localContextSize = prefs.getInt(KEY_LOCAL_CONTEXT, 4096).coerceIn(1024, 32768),
+            localThreads = prefs.getInt(KEY_LOCAL_THREADS, defaultThreads()).coerceIn(1, 16),
+            localMaxTokens = prefs.getInt(KEY_LOCAL_MAX_TOKENS, 512).coerceIn(64, 4096),
+            aiMaxSteps = prefs.getInt(KEY_AI_MAX_STEPS, 8).coerceIn(1, 20),
         )
     }
 
+    private fun defaultThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+
     companion object {
         val EFFORTS = listOf("none", "xlow", "low", "medium", "high")
+        val EFFORT_LABELS = mapOf(
+            "none" to "无",
+            "xlow" to "极低",
+            "low" to "低",
+            "medium" to "中",
+            "high" to "高",
+        )
         private const val FILE = "freefall.settings"
         private const val KEY_LIVE_MIC = "live_mic"
         private const val KEY_EFFORT = "effort"
@@ -171,6 +277,17 @@ class FreefallSettings(
         private const val KEY_SHOW_INK = "show_ink"
         private const val KEY_CLEAR_ON_STOP = "clear_on_stop"
         private const val KEY_THEME = "theme"
+        private const val KEY_PROVIDER = "ai_provider"
+        private const val KEY_DEEPSEEK_BASE_URL = "deepseek_base_url"
+        private const val KEY_DEEPSEEK_MODEL = "deepseek_model"
+        private const val KEY_DEEPSEEK_VISION = "deepseek_vision"
+        private const val KEY_LOCAL_MODEL_PATH = "local_model_path"
+        private const val KEY_LOCAL_MODEL_NAME = "local_model_name"
+        private const val KEY_LOCAL_CONTEXT = "local_context_size"
+        private const val KEY_LOCAL_THREADS = "local_threads"
+        private const val KEY_LOCAL_MAX_TOKENS = "local_max_tokens"
+        private const val KEY_AI_MAX_STEPS = "ai_max_steps"
         private const val SECRET_PORTAL_TOKEN = "portal.token"
+        private const val SECRET_DEEPSEEK_KEY = "deepseek.api.key"
     }
 }

@@ -90,8 +90,8 @@ class SkydiveAgent(
     var effects = 0
         private set
 
-    private val inputSummary get() = if (effects == 1) "1 phone input" else "$effects phone inputs"
-    private val idle get() = session.microphoneProblem?.let { "Watching the screen. $it" } ?: "Listening and watching"
+    private val inputSummary get() = "共 $effects 次手机操作"
+    private val idle get() = session.microphoneProblem?.let { "正在观察屏幕。$it" } ?: "正在观察屏幕，等待您的指令"
     private var uncertain = false
     private val acknowledged = mutableMapOf<String, JsonObject>()
     private val pending = mutableSetOf<String>()
@@ -136,7 +136,7 @@ class SkydiveAgent(
                 async(start = CoroutineStart.LAZY) {
                     report = onProgress
                     startNanos = nanoTime()
-                    progress(SessionPhase.CONNECTING, "Connecting to the phone screen…")
+                    progress(SessionPhase.CONNECTING, "正在连接手机屏幕…")
                     commands = SkydiveCommands(session.connect(goal), supportsPinch = session.supportsPinch)
                     connected = true
                     progress(SessionPhase.LISTENING, idle)
@@ -144,7 +144,7 @@ class SkydiveAgent(
                         val video =
                             launch {
                                 session.stream()
-                                throw SkydiveFailure("Freefall stopped receiving screen frames.")
+                                throw SkydiveFailure("Freefall 停止接收屏幕画面。")
                             }
                         try {
                             var result: SessionResult? = null
@@ -174,9 +174,9 @@ class SkydiveAgent(
             } catch (_: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 when {
-                    !isStopped -> failure("The Skydive connection timed out.")
-                    connected -> result(SessionOutcome.COMPLETED, "Session ended after $inputSummary.")
-                    else -> result(SessionOutcome.CANCELLED, "Stopped Freefall.")
+                    !isStopped -> failure("会话超时。")
+                    connected -> result(SessionOutcome.COMPLETED, "会话已结束，$inputSummary。")
+                    else -> result(SessionOutcome.CANCELLED, "已停止 Freefall。")
                 }
             } catch (_: SkydiveDisconnected) {
                 disconnected()
@@ -185,7 +185,7 @@ class SkydiveAgent(
             } catch (error: SkydiveFailure) {
                 failure(checkNotNull(error.message))
             } catch (_: Exception) {
-                failure("The Skydive screen connection failed. Check the network and screen control setup.")
+                failure("连接屏幕会话失败，请检查网络和屏幕控制权限。")
             } finally {
                 corrections.close()
                 withContext(NonCancellable) {
@@ -201,14 +201,14 @@ class SkydiveAgent(
     ) = if (uncertain) {
         SessionResult(
             SessionOutcome.UNKNOWN,
-            "Freefall lost the result of a phone input. Check the screen before retrying.",
+            "Freefall 丢失了一次手机操作的结果，请先检查屏幕再重试。",
             effects,
             steps.toList(),
             latestReply,
         )
     } else if (outcome == SessionOutcome.COMPLETED && effects == 0 && answers == 0 && serviceLabels == 0 && drawings == 0) {
         val detail =
-            session.streamProblem?.let { "$it." } ?: if (skippedDrawings > 0) "No drawings could be shown." else "No reply received."
+            session.streamProblem?.let { "$it。" } ?: if (skippedDrawings > 0) "无法显示标注。" else "未收到回复。"
         SessionResult(outcome, "$summary $detail", effects, steps.toList(), latestReply)
     } else {
         SessionResult(outcome, summary, effects, steps.toList(), latestReply)
@@ -217,15 +217,15 @@ class SkydiveAgent(
     private fun failure(reason: String) =
         result(
             SessionOutcome.FAILED,
-            if (effects > 0) "$reason Earlier inputs ($effects) may have changed the phone." else reason,
+            if (effects > 0) "$reason 之前已经执行了 $effects 次手机操作，可能已改变手机状态。" else reason,
         )
 
     private fun disconnected(event: JsonObject? = null): SessionResult {
         val reason = event?.code("reason")
         return when {
-            event == null -> failure("Skydive disconnected.")
-            reason?.endsWith("_error") == true -> failure("Skydive closed the session ($reason).")
-            else -> result(SessionOutcome.COMPLETED, "Skydive closed the session${reason?.let { " ($it)" }.orEmpty()} after $inputSummary.")
+            event == null -> failure("连接已断开。")
+            reason?.endsWith("_error") == true -> failure("会话因错误关闭（$reason）。")
+            else -> result(SessionOutcome.COMPLETED, "会话已关闭${reason?.let { "（$it）" }.orEmpty()}，$inputSummary。")
         }
     }
 
@@ -250,7 +250,7 @@ class SkydiveAgent(
                 put("type", type)
                 fields()
             }.toString()
-        if (event.toByteArray().size > 65536) throw SkydiveFailure("The Skydive message exceeded its 64 KiB protocol limit.")
+        if (event.toByteArray().size > 65536) throw SkydiveFailure("消息超过了 64 KiB 的协议上限。")
         if (!session.send(event)) throw SkydiveDisconnected()
         return eventId
     }
@@ -264,25 +264,25 @@ class SkydiveAgent(
                 put("submission_id", UUID.randomUUID().toString())
             }
         sentRevision++
-        progress(SessionPhase.THINKING, "Sending your message…")
+        progress(SessionPhase.THINKING, "正在发送消息…")
     }
 
     private suspend fun receive(event: JsonObject): SessionResult? {
         when (event.str("type")) {
             "input.accepted" -> {
                 if (pending.remove(event.str("client_event_id")) && pending.isEmpty()) {
-                    progress(SessionPhase.THINKING, "Message received")
+                    progress(SessionPhase.THINKING, "消息已收到")
                 }
             }
 
             "computer.safety.started" -> {
                 checking = true
-                progress(SessionPhase.THINKING, "Checking the action…")
+                progress(SessionPhase.THINKING, "正在检查动作…")
             }
 
             "computer.safety.finished" -> {
                 if (event.str("outcome") == "blocked") {
-                    val reason = "Freefall stopped. OpenAI blocked an action."
+                    val reason = "Freefall 已停止。OpenAI 阻止了该动作。"
                     session.showStopReason(reason)
                     return failure(reason)
                 }
@@ -290,7 +290,7 @@ class SkydiveAgent(
             }
 
             "computer.commands" -> {
-                return batch(event["updates"] as? JsonArray ?: return failure("Skydive sent an invalid command batch."))
+                return batch(event["updates"] as? JsonArray ?: return failure("收到无效的命令批次。"))
             }
 
             "annotations.clear" -> {
@@ -301,7 +301,7 @@ class SkydiveAgent(
                 val text = event.displayText() ?: event.obj("label")?.displayText()
                 if (text != null) serviceLabels++
                 if (session.overlayProblem == null) session.showLabel(text)
-                if (answers == 0 && text != null) {
+                if ((answers == 0 || session.isLocalAi) && text != null) {
                     latestReply = text
                     session.showReply(text)
                 }
@@ -310,7 +310,15 @@ class SkydiveAgent(
 
             "error" -> {
                 val code = event.code("code", "type", "reason")
-                return failure("Skydive reported a session error${code?.let { " ($it)" }.orEmpty()}.")
+                val detail = event.str("message") ?: event.obj("error")?.str("message")
+                val reason =
+                    if (detail != null) {
+                        "AI 调用失败：$detail"
+                    } else {
+                        "会话报告错误${code?.let { "（$it）" }.orEmpty()}。"
+                    }
+                session.showStopReason(reason)
+                return failure(reason)
             }
 
             "session.closed" -> {
@@ -331,14 +339,14 @@ class SkydiveAgent(
             currentCoroutineContext().ensureActive()
             val item = update.jsonObject
             if (item.str("op") != "ready") continue
-            val id = item.str("command_id")?.takeIf(String::isNotBlank) ?: return failure("Skydive sent a command without an ID.")
+            val id = item.str("command_id")?.takeIf(String::isNotBlank) ?: return failure("命令缺少 ID。")
             val previous = acknowledged[id]
             if (previous != null) {
                 results += previous
                 if (previous.str("status") != "succeeded") broken = true
                 continue
             }
-            val command = item.obj("command") ?: return failure("Skydive sent a command without a body.")
+            val command = item.obj("command") ?: return failure("命令缺少内容。")
             val capture = (item["input_video_capture_ntp_ms"] as? JsonPrimitive)?.longOrNull ?: 0
             val visibleSince = session.visibleSinceMillis
             if (lastVisibleSince != visibleSince) {
@@ -396,7 +404,7 @@ class SkydiveAgent(
                         }
 
                         ScreenCommand.Hangup -> {
-                            terminal = result(SessionOutcome.COMPLETED, "Skydive ended the session after $inputSummary.")
+                            terminal = result(SessionOutcome.COMPLETED, "会话已结束，$inputSummary。")
                         }
                     }
                 } catch (error: SkydiveFailure) {
@@ -405,12 +413,12 @@ class SkydiveAgent(
                 } catch (error: IllegalArgumentException) {
                     succeeded = false
                     commands.discardDrag()
-                    val kind = type.removePrefix("computer.").takeIf(CODE::matches) ?: "unrecognized"
-                    val skipped = "Skipped $kind" + (error as? SkydiveRejected)?.let { ": ${it.reason}" }.orEmpty()
+                    val kind = type.removePrefix("computer.").takeIf(CODE::matches) ?: "无法识别"
+                    val skipped = "已跳过 $kind" + (error as? SkydiveRejected)?.let { "：${it.reason}" }.orEmpty()
                     if (drawing) skippedDrawings++
                     steps += PhoneActionStep(steps.size + 1, kind, skipped, "unsupported")
                     if (++unsupported >= UNSUPPORTED_LIMIT) {
-                        terminal = failure("Skydive sent $UNSUPPORTED_LIMIT inputs in a row that this phone cannot perform.")
+                        terminal = failure("连续收到 $UNSUPPORTED_LIMIT 个无法在手机上执行的动作。")
                     } else if (!drawing || command.displayText() == null) {
                         progress(SessionPhase.LISTENING, skipped)
                     }

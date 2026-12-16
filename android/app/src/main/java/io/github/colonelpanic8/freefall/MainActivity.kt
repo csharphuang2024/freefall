@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import io.github.colonelpanic8.freefall.data.AiProvider
 import io.github.colonelpanic8.freefall.service.FreefallService
 import io.github.colonelpanic8.freefall.skydive.overlay.overlayPermissionGranted
 import io.github.colonelpanic8.freefall.ui.DictateSpeech
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
             permissionRevision++
             if (!waiting) return@registerForActivityResult
             if (!granted && prompt == null) {
-                Toast.makeText(this, "Allow microphone access or type a request to start Freefall.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "请允许麦克风权限，或者输入一条指令来启动 Freefall。", Toast.LENGTH_LONG).show()
             } else {
                 freefall.controller.startOrFollowUp(prompt, ::returnToSharedApp)
             }
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
             val account by controller.account.collectAsState()
             val signInState by controller.signInState.collectAsState()
             val screenControl by controller.screenControl.collectAsState()
+            val modelImport by controller.modelImport.collectAsState()
             // Read permissionRevision to re-evaluate overlay grant after returning from Android settings.
             val canDrawOverlay = permissionRevision >= 0 && overlayPermissionGranted(this)
 
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
                     canDrawOverlay = canDrawOverlay,
                     shizukuSupported = freefall.shizukuHost != null,
                     settingsOpen = settingsOpen,
+                    modelImport = modelImport,
                     onOpenSettings = { settingsOpen = true },
                     onCloseSettings = { settingsOpen = false },
                     onStartSignIn = controller::startSignIn,
@@ -101,6 +104,18 @@ class MainActivity : ComponentActivity() {
                         controller.settings.setPortalPort(port)
                         if (token.isNotBlank()) controller.settings.setPortalToken(token)
                     },
+                    onProviderChange = controller.settings::setProvider,
+                    onSaveDeepSeek = { key, baseUrl, model, vision ->
+                        if (key.isNotBlank()) controller.settings.setDeepSeekKey(key)
+                        controller.settings.setDeepSeekBaseUrl(baseUrl)
+                        controller.settings.setDeepSeekModel(model)
+                        controller.settings.setDeepSeekVision(vision)
+                    },
+                    onLocalContextChange = controller.settings::setLocalContextSize,
+                    onLocalThreadsChange = controller.settings::setLocalThreads,
+                    onLocalMaxTokensChange = controller.settings::setLocalMaxTokens,
+                    onAiMaxStepsChange = controller.settings::setAiMaxSteps,
+                    onImportModel = controller::importLocalModel,
                     onLiveMicChange = controller.settings::setLiveMic,
                     onEffortChange = controller.settings::setEffort,
                     onPreferredRouteChange = { first ->
@@ -152,7 +167,8 @@ class MainActivity : ComponentActivity() {
     private fun submit(text: String?) {
         val controller = freefall.controller
         val needsMic =
-            !controller.sessionState.value.active &&
+            controller.settings.current.provider == AiProvider.CHATGPT &&
+                !controller.sessionState.value.active &&
                 controller.settings.current.liveMic &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         if (needsMic) {
@@ -167,16 +183,16 @@ class MainActivity : ComponentActivity() {
     private fun launchDictation() {
         dictating = true
         try {
-            dictation.launch("What should Freefall do on your phone?")
+            dictation.launch("想让 Freefall 在手机上做什么？")
         } catch (_: ActivityNotFoundException) {
             dictating = false
-            Toast.makeText(this, "No speech recognition app is installed.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "未安装语音识别应用。", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun returnToSharedApp() {
         if (!isDestroyed && !isFinishing && !moveTaskToBack(true)) {
-            Toast.makeText(this, "Switch to the app you want to share to resume Freefall.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请切换到要共享屏幕的应用以继续 Freefall。", Toast.LENGTH_LONG).show()
         }
     }
 
