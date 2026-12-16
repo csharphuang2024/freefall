@@ -1,11 +1,16 @@
 package io.github.colonelpanic8.freefall
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
@@ -33,6 +38,66 @@ class MainActivity : ComponentActivity() {
     private var awaitingMicPermission = false
     private var dictating = false
     private var speechRecognizer: SpeechRecognizer? = null
+    private var recognizerReady = false
+    private val speechHandler = Handler(Looper.getMainLooper())
+    private val triedRecognizers = mutableSetOf<String>()
+    private var candidateComponents: List<ComponentName> = emptyList()
+    private var candidateIndex = 0
+
+    private val speechTimeout =
+        Runnable {
+            if (dictating && !recognizerReady) {
+                onRecognizerUnavailable()
+            }
+        }
+
+    private val recognitionListener =
+        object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                recognizerReady = true
+                speechHandler.removeCallbacks(speechTimeout)
+            }
+
+            override fun onBeginningOfSpeech() {
+                recognizerReady = true
+                speechHandler.removeCallbacks(speechTimeout)
+            }
+
+            override fun onRmsChanged(rmsdB: Float) = Unit
+
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+            override fun onEndOfSpeech() = Unit
+
+            override fun onError(error: Int) {
+                speechHandler.removeCallbacks(speechTimeout)
+                if (error == SpeechRecognizer.ERROR_CLIENT && startNextRecognizer()) return
+                dictating = false
+                val message =
+                    if (error == SpeechRecognizer.ERROR_CLIENT) {
+                        "系统语音识别服务不可用。请使用输入法键盘上的语音输入，或在系统设置中更换语音识别服务。"
+                    } else {
+                        speechErrorText(error)
+                    }
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+
+            override fun onResults(results: Bundle?) {
+                speechHandler.removeCallbacks(speechTimeout)
+                dictating = false
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val text = matches?.firstOrNull { it.isNotBlank() }?.trim()
+                if (text.isNullOrEmpty()) {
+                    Toast.makeText(this@MainActivity, "没有听清，请重试。", Toast.LENGTH_LONG).show()
+                } else {
+                    submit(text)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) = Unit
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        }
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -57,7 +122,7 @@ class MainActivity : ComponentActivity() {
     private val speechPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
-                startSpeechRecognition()
+                beginSpeechRecognition()
             } else {
                 dictating = false
                 Toast.makeText(this, "请允许麦克风权限后再使用语音输入。", Toast.LENGTH_LONG).show()
@@ -166,6 +231,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        speechHandler.removeCallbacks(speechTimeout)
         speechRecognizer?.destroy()
         speechRecognizer = null
         super.onDestroy()
@@ -193,57 +259,73 @@ class MainActivity : ComponentActivity() {
             speechPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        startSpeechRecognition()
+        beginSpeechRecognition()
     }
 
-    private fun startSpeechRecognition() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+    private fun beginSpeechRecognition() {
+        speechHandler.removeCallbacks(speechTimeout)
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        triedRecognizers.clear()
+        candidateComponents = recognitionServices()
+        candidateIndex = 0
+        dictating = true
+        val defaultComponent = defaultRecognitionComponent()
+        if (SpeechRecognizer.isRecognitionAvailable(this) && startRecognizer(null)) {
+            defaultComponent?.let { triedRecognizers += it.flattenToShortString() }
+        } else if (!startNextRecognizer()) {
             dictating = false
-            Toast.makeText(
-                this,
-                "系统没有可用的语音识别服务，请在系统设置中启用语音输入，或使用输入法键盘上的语音输入。",
-                Toast.LENGTH_LONG,
-            ).show()
-            return
+            toastNoRecognizer()
         }
-        if (speechRecognizer == null) {
-            speechRecognizer =
-                SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
-                    recognizer.setRecognitionListener(
-                        object : RecognitionListener {
-                            override fun onReadyForSpeech(params: Bundle?) = Unit
+    }
 
-                            override fun onBeginningOfSpeech() = Unit
+    private fun recognitionServices(): List<ComponentName> =
+        runCatching {
+            packageManager
+                .queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+                .mapNotNull { it.serviceInfo }
+                .filter { it.exported }
+                .sortedBy { service ->
+                    when {
+                        service.packageName == "io.github.jackwener.dsh" -> 0
+                        service.permission.isNullOrEmpty() -> 1
+                        else -> 2
+                    }
+                }.mapNotNull { ComponentName(it.packageName, it.name) }
+        }.getOrDefault(emptyList())
 
-                            override fun onRmsChanged(rmsdB: Float) = Unit
+    private fun defaultRecognitionComponent(): ComponentName? =
+        runCatching {
+            Settings.Secure.getString(contentResolver, "voice_recognition_service")
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let(ComponentName::unflattenFromString)
 
-                            override fun onBufferReceived(buffer: ByteArray?) = Unit
+    private fun startNextRecognizer(): Boolean {
+        speechHandler.removeCallbacks(speechTimeout)
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        while (candidateIndex < candidateComponents.size) {
+            val component = candidateComponents[candidateIndex++]
+            if (!triedRecognizers.add(component.flattenToShortString())) continue
+            if (startRecognizer(component)) return true
+        }
+        dictating = false
+        return false
+    }
 
-                            override fun onEndOfSpeech() = Unit
-
-                            override fun onError(error: Int) {
-                                dictating = false
-                                Toast.makeText(this@MainActivity, speechErrorText(error), Toast.LENGTH_LONG).show()
-                            }
-
-                            override fun onResults(results: Bundle?) {
-                                dictating = false
-                                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                val text = matches?.firstOrNull { it.isNotBlank() }?.trim()
-                                if (text.isNullOrEmpty()) {
-                                    Toast.makeText(this@MainActivity, "没有听清，请重试。", Toast.LENGTH_LONG).show()
-                                } else {
-                                    submit(text)
-                                }
-                            }
-
-                            override fun onPartialResults(partialResults: Bundle?) = Unit
-
-                            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                        },
-                    )
+    private fun startRecognizer(component: ComponentName?): Boolean {
+        val recognizer =
+            try {
+                if (component == null) {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this, component)
                 }
-        }
+            } catch (_: Exception) {
+                null
+            } ?: return false
+        speechRecognizer = recognizer
+        recognizerReady = false
+        recognizer.setRecognitionListener(recognitionListener)
         val intent =
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -253,13 +335,30 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
-        dictating = true
-        try {
-            speechRecognizer?.startListening(intent)
-        } catch (error: Exception) {
-            dictating = false
-            Toast.makeText(this, "语音识别启动失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+        return try {
+            recognizer.startListening(intent)
+            speechHandler.postDelayed(speechTimeout, RECOGNIZER_START_TIMEOUT_MS)
+            true
+        } catch (_: Exception) {
+            recognizer.destroy()
+            if (speechRecognizer === recognizer) speechRecognizer = null
+            false
         }
+    }
+
+    private fun onRecognizerUnavailable() {
+        speechHandler.removeCallbacks(speechTimeout)
+        if (startNextRecognizer()) return
+        dictating = false
+        toastNoRecognizer()
+    }
+
+    private fun toastNoRecognizer() {
+        Toast.makeText(
+            this,
+            "系统语音识别服务不可用。请使用输入法键盘上的语音输入，或在系统设置中更换语音识别服务。",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun speechErrorText(error: Int): String =
@@ -292,5 +391,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "io.github.colonelpanic8.freefall.OPEN_SETTINGS"
+        private const val RECOGNIZER_START_TIMEOUT_MS = 4000L
     }
 }
