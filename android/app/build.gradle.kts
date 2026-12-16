@@ -48,6 +48,15 @@ android {
         }
     }
 
+    signingConfigs {
+        create("cnDebug") {
+            storeFile = file("cn-debug.p12")
+            storePassword = "freefallcn"
+            keyAlias = "cn"
+            keyPassword = "freefallcn"
+        }
+    }
+
     if (configuredSigningValues.isNotEmpty()) {
         signingConfigs.create("release") {
             storeFile = file(checkNotNull(releaseSigningEnvironment["ANDROID_KEYSTORE_FILE"]))
@@ -61,6 +70,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("cnDebug")
         }
         release {
             isMinifyEnabled = minifyRelease

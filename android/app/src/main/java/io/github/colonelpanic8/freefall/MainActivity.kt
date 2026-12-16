@@ -1,11 +1,13 @@
 package io.github.colonelpanic8.freefall
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,8 +22,6 @@ import androidx.core.content.ContextCompat
 import io.github.colonelpanic8.freefall.data.AiProvider
 import io.github.colonelpanic8.freefall.service.FreefallService
 import io.github.colonelpanic8.freefall.skydive.overlay.overlayPermissionGranted
-import io.github.colonelpanic8.freefall.ui.DictateSpeech
-import io.github.colonelpanic8.freefall.ui.DictationResult
 import io.github.colonelpanic8.freefall.ui.FreefallApp
 import io.github.colonelpanic8.freefall.ui.FreefallTheme
 
@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var pendingPrompt: String? = null
     private var awaitingMicPermission = false
     private var dictating = false
+    private var speechRecognizer: SpeechRecognizer? = null
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -53,13 +54,13 @@ class MainActivity : ComponentActivity() {
             permissionRevision++
         }
 
-    private val dictation =
-        registerForActivityResult(DictateSpeech()) { result ->
-            dictating = false
-            when (result) {
-                is DictationResult.Heard -> submit(result.text)
-                DictationResult.Cancelled -> Unit
-                is DictationResult.Failed -> Toast.makeText(this, result.reason, Toast.LENGTH_LONG).show()
+    private val speechPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                startSpeechRecognition()
+            } else {
+                dictating = false
+                Toast.makeText(this, "请允许麦克风权限后再使用语音输入。", Toast.LENGTH_LONG).show()
             }
         }
 
@@ -164,6 +165,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        super.onDestroy()
+    }
+
     private fun submit(text: String?) {
         val controller = freefall.controller
         val needsMic =
@@ -181,14 +188,93 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchDictation() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            dictating = true
+            speechPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startSpeechRecognition()
+    }
+
+    private fun startSpeechRecognition() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            dictating = false
+            Toast.makeText(
+                this,
+                "系统没有可用的语音识别服务，请在系统设置中启用语音输入，或使用输入法键盘上的语音输入。",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (speechRecognizer == null) {
+            speechRecognizer =
+                SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
+                    recognizer.setRecognitionListener(
+                        object : RecognitionListener {
+                            override fun onReadyForSpeech(params: Bundle?) = Unit
+
+                            override fun onBeginningOfSpeech() = Unit
+
+                            override fun onRmsChanged(rmsdB: Float) = Unit
+
+                            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                            override fun onEndOfSpeech() = Unit
+
+                            override fun onError(error: Int) {
+                                dictating = false
+                                Toast.makeText(this@MainActivity, speechErrorText(error), Toast.LENGTH_LONG).show()
+                            }
+
+                            override fun onResults(results: Bundle?) {
+                                dictating = false
+                                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                val text = matches?.firstOrNull { it.isNotBlank() }?.trim()
+                                if (text.isNullOrEmpty()) {
+                                    Toast.makeText(this@MainActivity, "没有听清，请重试。", Toast.LENGTH_LONG).show()
+                                } else {
+                                    submit(text)
+                                }
+                            }
+
+                            override fun onPartialResults(partialResults: Bundle?) = Unit
+
+                            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                        },
+                    )
+                }
+        }
+        val intent =
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "想让 Freefall 在手机上做什么？")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
         dictating = true
         try {
-            dictation.launch("想让 Freefall 在手机上做什么？")
-        } catch (_: ActivityNotFoundException) {
+            speechRecognizer?.startListening(intent)
+        } catch (error: Exception) {
             dictating = false
-            Toast.makeText(this, "未安装语音识别应用。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "语音识别启动失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun speechErrorText(error: Int): String =
+        when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "录音出错，请重试。"
+            SpeechRecognizer.ERROR_CLIENT -> "语音识别客户端出错，请重试。"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "没有麦克风权限，无法使用语音输入。"
+            SpeechRecognizer.ERROR_NETWORK -> "语音识别需要网络连接。"
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "语音识别网络超时。"
+            SpeechRecognizer.ERROR_NO_MATCH -> "没有听清，请重试。"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "语音识别服务正忙，请稍后再试。"
+            SpeechRecognizer.ERROR_SERVER -> "语音识别服务出错，请稍后再试。"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "没有检测到语音，请重试。"
+            else -> "语音识别失败（$error）。"
+        }
 
     private fun returnToSharedApp() {
         if (!isDestroyed && !isFinishing && !moveTaskToBack(true)) {
