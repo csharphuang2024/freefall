@@ -46,7 +46,7 @@ data class SettingsSnapshot(
     val localContextSize: Int = 4096,
     val localThreads: Int = 4,
     val localMaxTokens: Int = 768,
-    val aiMaxSteps: Int = 8,
+    val aiMaxSteps: Int = 20,
 )
 
 class FreefallSettings(
@@ -185,7 +185,7 @@ class FreefallSettings(
     }
 
     fun setAiMaxSteps(steps: Int) {
-        val clean = steps.coerceIn(1, 20)
+        val clean = steps.coerceIn(1, 50)
         prefs.edit { putInt(KEY_AI_MAX_STEPS, clean) }
         mutable.value = mutable.value.copy(aiMaxSteps = clean)
     }
@@ -251,7 +251,7 @@ class FreefallSettings(
             localContextSize = prefs.getInt(KEY_LOCAL_CONTEXT, 4096).coerceIn(1024, 32768),
             localThreads = prefs.getInt(KEY_LOCAL_THREADS, defaultThreads()).coerceIn(1, 16),
             localMaxTokens = prefs.getInt(KEY_LOCAL_MAX_TOKENS, 768).coerceIn(64, 4096),
-            aiMaxSteps = prefs.getInt(KEY_AI_MAX_STEPS, 8).coerceIn(1, 20),
+            aiMaxSteps = prefs.getInt(KEY_AI_MAX_STEPS, 20).coerceIn(1, 50),
         )
     }
 

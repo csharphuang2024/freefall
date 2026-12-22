@@ -514,12 +514,13 @@ private fun ReadyAndSetupContent(
             ) {
                 Icon(DictateIcon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("实时麦克风（ChatGPT 模式）", style = MaterialTheme.typography.titleMedium)
+                    Text("实时麦克风与后台语音", style = MaterialTheme.typography.titleMedium)
                     Text(
                         when {
-                            settings.provider != AiProvider.CHATGPT -> "DeepSeek / 本地模型模式请用文字或右下角语音按钮输入"
-                            settings.liveMic -> "在任何应用中直接说话发出请求"
-                            else -> "用文字或语音识别输入请求"
+                            settings.provider == AiProvider.CHATGPT && settings.liveMic -> "在任何应用中直接说话发出请求（ChatGPT 实时语音）"
+                            settings.provider == AiProvider.CHATGPT -> "用文字或语音识别输入请求"
+                            settings.liveMic -> "会话期间最小化应用后仍可说话，静音后自动识别发送（使用 DeepSeek 语音识别，需要 API Key）"
+                            else -> "用文字或右下角语音按钮输入"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,

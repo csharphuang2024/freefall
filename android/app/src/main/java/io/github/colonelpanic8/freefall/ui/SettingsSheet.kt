@@ -407,7 +407,7 @@ internal fun SettingsSheet(
                     OutlinedTextField(
                         value = maxStepsText,
                         onValueChange = { maxStepsText = it.filter(Char::isDigit).take(2) },
-                        label = { Text("最大操作步数（1-20）") },
+                        label = { Text("最大操作步数（1-50）") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),

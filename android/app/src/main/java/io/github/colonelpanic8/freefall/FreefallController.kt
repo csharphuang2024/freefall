@@ -13,6 +13,7 @@ import io.github.colonelpanic8.freefall.auth.ChatGptAccountStore
 import io.github.colonelpanic8.freefall.auth.ChatGptSignIn
 import io.github.colonelpanic8.freefall.auth.SignInState
 import io.github.colonelpanic8.freefall.ai.AiConfig
+import io.github.colonelpanic8.freefall.ai.BackgroundVoiceListener
 import io.github.colonelpanic8.freefall.ai.LocalLlama
 import io.github.colonelpanic8.freefall.auth.SubscriptionAccess
 import io.github.colonelpanic8.freefall.data.AiProvider
@@ -89,6 +90,10 @@ class FreefallController(
     private var activeJob: Job? = null
     private var activeAgent: SkydiveAgent? = null
     private var activeSession: AndroidSkydiveSession? = null
+    private var backgroundVoice: BackgroundVoiceListener? = null
+
+    @Volatile var backgroundVoiceListening: Boolean = false
+        private set
     private val routeErrors = mutableMapOf<String, String>()
 
     fun refreshScreenControl() {
@@ -270,6 +275,9 @@ class FreefallController(
                 val agent = SkydiveAgent(session)
                 activeSession = session
                 activeAgent = agent
+                backgroundVoice?.stop()
+                backgroundVoice = createBackgroundVoiceListener()
+                backgroundVoice?.start()
                 if (!chatOnly) returnToSharedApp()
                 try {
                     val result =
@@ -300,6 +308,9 @@ class FreefallController(
                 } catch (error: CancellationException) {
                     throw error
                 } finally {
+                    backgroundVoice?.stop()
+                    backgroundVoice = null
+                    backgroundVoiceListening = false
                     if (activeAgent === agent) {
                         activeAgent = null
                         activeSession = null
@@ -312,6 +323,9 @@ class FreefallController(
     }
 
     fun endSession() {
+        backgroundVoice?.stop()
+        backgroundVoice = null
+        backgroundVoiceListening = false
         activeAgent?.cancel()
         if (activeAgent == null && mutableSession.value.active) {
             activeJob?.cancel()
@@ -332,8 +346,7 @@ class FreefallController(
     fun isSessionActive(): Boolean = mutableSession.value.active
 
     fun wantsMicrophone(): Boolean =
-        settings.current.provider == AiProvider.CHATGPT &&
-            settings.current.liveMic &&
+        settings.current.liveMic &&
             hasMicPermission() &&
             mutableSession.value.active
 
@@ -350,6 +363,7 @@ class FreefallController(
         val title =
             when {
                 screenless && state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
+                backgroundVoiceListening -> "$providerName 后台聆听中 · Freefall"
                 screenless -> "$providerName 对话中 · Freefall"
                 paused -> "已暂停 · 打开 Freefall"
                 state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
@@ -373,12 +387,26 @@ class FreefallController(
             details = details,
             pausedInApp = paused,
             micMuted = state.micMuted,
-            canToggleMic = settings.current.liveMic && hasMicPermission(),
+            canToggleMic = settings.current.provider == AiProvider.CHATGPT && settings.current.liveMic && hasMicPermission(),
         )
     }
 
     private fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun createBackgroundVoiceListener(): BackgroundVoiceListener? {
+        val current = settings.current
+        if (current.provider == AiProvider.CHATGPT) return null
+        if (!current.liveMic || !hasMicPermission()) return null
+        if (settings.deepSeekKey().isNullOrBlank()) return null
+        return BackgroundVoiceListener(
+            context = app.applicationContext,
+            settings = settings,
+            backgroundSince = backgroundSince,
+            onText = { text -> activeAgent?.sendFollowUp(text) },
+            onListeningChanged = { listening -> backgroundVoiceListening = listening },
+        )
+    }
 
     private fun microphoneProblem(): String? =
         when {

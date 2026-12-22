@@ -40,8 +40,8 @@ jobs:
       - name: Build release APK
         working-directory: android
         env:
-          FREEFALL_VERSION_CODE: "3003"
-          FREEFALL_VERSION_NAME: "0.6.1-cn"
+          FREEFALL_VERSION_CODE: "3004"
+          FREEFALL_VERSION_NAME: "0.6.2-cn"
         run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Upload release APK

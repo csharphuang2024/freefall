@@ -202,8 +202,7 @@ class MainActivity : ComponentActivity() {
     private fun submit(text: String?) {
         val controller = freefall.controller
         val needsMic =
-            controller.settings.current.provider == AiProvider.CHATGPT &&
-                !controller.sessionState.value.active &&
+            !controller.sessionState.value.active &&
                 controller.settings.current.liveMic &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         if (needsMic) {
