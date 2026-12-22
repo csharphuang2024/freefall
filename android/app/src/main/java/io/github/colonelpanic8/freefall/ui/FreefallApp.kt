@@ -815,6 +815,13 @@ private fun ActiveSessionContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
+            if (session.phase != SessionPhase.CONNECTING && session.statusLine.isNotBlank()) {
+                Text(
+                    text = session.statusLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 

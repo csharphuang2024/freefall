@@ -274,6 +274,12 @@ class SkydiveAgent(
 
     private suspend fun receive(event: JsonObject): SessionResult? {
         when (event.str("type")) {
+            "ai.status" -> {
+                event.str("message")?.takeIf { it.isNotBlank() }?.let { message ->
+                    progress(SessionPhase.THINKING, message)
+                }
+            }
+
             "input.accepted" -> {
                 if (pending.remove(event.str("client_event_id")) && pending.isEmpty()) {
                     progress(SessionPhase.THINKING, "消息已收到")

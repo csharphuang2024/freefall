@@ -149,6 +149,15 @@ internal class AiBridge(
         )
     }
 
+    private fun emitStatus(message: String) {
+        emit(
+            buildJsonObject {
+                put("type", "ai.status")
+                put("message", message)
+            },
+        )
+    }
+
     private fun emitError(message: String) {
         emit(
             buildJsonObject {
@@ -201,6 +210,13 @@ internal class AiBridge(
                     return null
                 }
             }
+            emitStatus(
+                if (config.provider == AiProvider.LOCAL_GGUF) {
+                    "本地模型正在思考（首次加载模型可能需要一会儿）…"
+                } else {
+                    "DeepSeek 正在思考…"
+                },
+            )
             val reply =
                 try {
                     client.complete(AiPrompts.CHAT_ONLY_SYSTEM, buildChatUserPrompt(goal), null)
@@ -272,6 +288,13 @@ internal class AiBridge(
                         null
                     }
                 val userPrompt = buildUserPrompt(goal, observation, snapshot, history)
+                emitStatus(
+                    if (config.provider == AiProvider.LOCAL_GGUF) {
+                        "本地模型正在思考（首次加载模型可能需要一会儿）…"
+                    } else {
+                        "DeepSeek 正在思考…"
+                    },
+                )
                 reply =
                     try {
                         client.complete(AiPrompts.SYSTEM, userPrompt, image)
