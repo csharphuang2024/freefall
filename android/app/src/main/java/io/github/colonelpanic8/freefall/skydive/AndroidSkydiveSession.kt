@@ -75,6 +75,7 @@ internal class AndroidSkydiveSession(
     private val onEndRequested: () -> Unit = {},
     private val onMuteChanged: (Boolean) -> Unit = {},
     private val ai: AiConfig? = null,
+    private val chatOnly: Boolean = false,
 ) : SkydiveSession {
     private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
     private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
@@ -103,6 +104,7 @@ internal class AndroidSkydiveSession(
         private set
     override val backend get() = route.name
     override val isLocalAi get() = ai != null
+    override val isScreenlessChat get() = chatOnly && ai != null
     override val supportsPinch get() = ::route.isInitialized && route.supportsPinch
 
     @Volatile private var silent: String? = null
@@ -193,6 +195,24 @@ internal class AndroidSkydiveSession(
 
     override suspend fun connect(goal: String): SkydiveDisplay =
         withContext(Dispatchers.Default) {
+            if (ai != null && chatOnly) {
+                if (goal.isBlank()) throw SkydiveFailure("请先输入一条指令。")
+                val synthetic = SkydiveDisplay(1, 1, 1, 1)
+                display = synthetic
+                val bridge =
+                    AiBridge(
+                        config = ai,
+                        observe = { throw SkydiveFailure("未启用屏幕控制，无法读取屏幕。") },
+                        resolveApps = { query -> appLauncher.resolve(query) },
+                        launchApp = { info -> launchApp(info) },
+                        chatOnly = true,
+                    )
+                aiBridge = bridge
+                sentGeneration = inputGeneration
+                bridge.start(goal)
+                announceListening = false
+                return@withContext synthetic
+            }
             checkScreen()
             val problems = mutableListOf<String>()
             backgroundSince.filterNotNull().first()
@@ -286,6 +306,12 @@ internal class AndroidSkydiveSession(
 
     override suspend fun stream(): Unit =
         withContext(Dispatchers.Default) {
+            if (aiBridge != null && chatOnly) {
+                while (isActive) {
+                    delay(250)
+                }
+                return@withContext
+            }
             if (aiBridge != null) {
                 val pauses =
                     launch(Dispatchers.Main.immediate) {

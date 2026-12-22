@@ -42,6 +42,7 @@ internal class AiBridge(
     private val isVisible: () -> Boolean = { true },
     private val resolveApps: (String) -> List<LaunchableApp> = { emptyList() },
     private val launchApp: suspend (LaunchableApp) -> Boolean = { false },
+    private val chatOnly: Boolean = false,
 ) : Closeable {
     val events = Channel<String>(Channel.UNLIMITED)
     private val inputs = Channel<String>(Channel.UNLIMITED)
@@ -72,6 +73,7 @@ internal class AiBridge(
     private var screenHeight = 0
     private var imageWidth = 0
     private var imageHeight = 0
+    private val chatHistory = ArrayDeque<String>()
 
     fun start(goal: String) {
         inputs.trySend(goal)
@@ -190,6 +192,36 @@ internal class AiBridge(
         goal: String,
         history: ArrayDeque<String>,
     ): String? {
+        if (chatOnly) {
+            if (!closed) {
+                val simpleApp = simpleOpenAppRequest(goal)
+                if (simpleApp != null && launchApp(simpleApp)) {
+                    delay(900)
+                    emitLabel("已打开「${simpleApp.label}」。")
+                    return null
+                }
+            }
+            val reply =
+                try {
+                    client.complete(AiPrompts.CHAT_ONLY_SYSTEM, buildChatUserPrompt(goal), null)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    emitError(error.message ?: "模型调用失败。")
+                    return null
+                }
+            inputs.tryReceive().getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+            val text = extractChatText(reply)
+            if (text.isNotBlank()) {
+                chatHistory += "用户：${goal.take(600)}"
+                chatHistory += "助手：${text.take(1200)}"
+                while (chatHistory.size > 12) chatHistory.removeFirst()
+                emitLabel(text)
+            } else {
+                emitLabel("模型没有返回内容，请重试。")
+            }
+            return null
+        }
         waitUntilBackground()
         if (!closed) {
             val simpleApp = simpleOpenAppRequest(goal)
@@ -517,6 +549,29 @@ internal class AiBridge(
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    private fun buildChatUserPrompt(goal: String): String =
+        buildString {
+            if (chatHistory.isNotEmpty()) {
+                append("之前的对话：\n")
+                for (line in chatHistory) append(line).append('\n')
+                append('\n')
+            }
+            append("用户：").append(goal)
+            if (config.provider == AiProvider.LOCAL_GGUF) append("\n/no_think")
+        }
+
+    private fun extractChatText(raw: String): String {
+        val cleaned = raw.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        if (start >= 0 && end > start) {
+            val json = runCatching { Json.parseToJsonElement(cleaned.substring(start, end + 1)).jsonObject }.getOrNull()
+            val say = (json?.get("say") as? JsonPrimitive)?.contentOrNull
+            if (!say.isNullOrBlank()) return say.trim().take(4000)
+        }
+        return cleaned.take(4000)
     }
 
     private fun isOpenAppType(type: String): Boolean =

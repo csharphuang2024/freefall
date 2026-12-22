@@ -91,7 +91,12 @@ class SkydiveAgent(
         private set
 
     private val inputSummary get() = "共 $effects 次手机操作"
-    private val idle get() = session.microphoneProblem?.let { "正在观察屏幕。$it" } ?: "正在观察屏幕，等待您的指令"
+    private val idle
+        get() =
+            when {
+                session.isScreenlessChat -> "可以继续提问"
+                else -> session.microphoneProblem?.let { "正在观察屏幕。$it" } ?: "正在观察屏幕，等待您的指令"
+            }
     private var uncertain = false
     private val acknowledged = mutableMapOf<String, JsonObject>()
     private val pending = mutableSetOf<String>()

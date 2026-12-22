@@ -56,6 +56,7 @@ data class SessionUiState(
     val steps: List<PhoneActionStep> = emptyList(),
     val effects: Int = 0,
     val micMuted: Boolean = false,
+    val screenless: Boolean = false,
     val lastResult: SessionResult? = null,
     val errorBanner: String? = null,
 )
@@ -263,11 +264,13 @@ class FreefallController(
                         )
                     return@launch
                 }
-                val session = createSession()
+                val chatOnly = settings.current.provider != AiProvider.CHATGPT && !screenRouteAvailable()
+                mutableSession.value = mutableSession.value.copy(screenless = chatOnly)
+                val session = createSession(chatOnly)
                 val agent = SkydiveAgent(session)
                 activeSession = session
                 activeAgent = agent
-                returnToSharedApp()
+                if (!chatOnly) returnToSharedApp()
                 try {
                     val result =
                         agent.run(clean) { progress ->
@@ -336,7 +339,8 @@ class FreefallController(
 
     fun notificationSnapshot(): NotificationSnapshot {
         val state = mutableSession.value
-        val paused = backgroundSince.value == null
+        val screenless = state.screenless
+        val paused = !screenless && backgroundSince.value == null
         val providerName =
             when (settings.current.provider) {
                 AiProvider.CHATGPT -> "ChatGPT"
@@ -345,6 +349,8 @@ class FreefallController(
             }
         val title =
             when {
+                screenless && state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
+                screenless -> "$providerName 对话中 · Freefall"
                 paused -> "已暂停 · 打开 Freefall"
                 state.phase == SessionPhase.CONNECTING -> "正在连接 · Freefall"
                 state.phase == SessionPhase.ACTING -> "正在操作 · Freefall"
@@ -355,6 +361,7 @@ class FreefallController(
             }
         val details =
             when {
+                screenless -> state.latestReply ?: state.statusLine.ifBlank { "纯对话模式（未启用屏幕控制）" }
                 paused -> state.latestReply ?: "Freefall 在前台时已暂停。"
                 else ->
                     state.latestReply ?: state.statusLine.ifBlank {
@@ -382,7 +389,16 @@ class FreefallController(
             else -> null
         }
 
-    private fun createSession(): AndroidSkydiveSession {
+    private suspend fun screenRouteAvailable(): Boolean =
+        settings.current.backends.any { id ->
+            if (id == "portal") {
+                portalProblem() == null
+            } else {
+                shizukuHost?.unavailableReason() == null
+            }
+        }
+
+    private fun createSession(chatOnly: Boolean = false): AndroidSkydiveSession {
         val current = settings.current
         val routes =
             current.backends.mapNotNull { name ->
@@ -464,6 +480,7 @@ class FreefallController(
                 mutableSession.value = mutableSession.value.copy(micMuted = muted)
             },
             ai = aiConfig,
+            chatOnly = chatOnly,
         )
     }
 

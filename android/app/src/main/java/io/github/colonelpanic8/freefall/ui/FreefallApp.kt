@@ -157,7 +157,7 @@ internal fun FreefallApp(
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     val readyProvider = providerReady(settings, account)
-    val ready = readyProvider && screenControl.ready
+    val ready = readyProvider && (settings.provider != AiProvider.CHATGPT || screenControl.ready)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -194,7 +194,7 @@ internal fun FreefallApp(
                     }
 
                     if (session.active) {
-                        ActiveSessionContent(session = session, engineLabel = providerSummary(settings))
+                        ActiveSessionContent(session = session, engineLabel = providerSummary(settings), screenless = session.screenless)
                     } else {
                         ReadyAndSetupContent(
                             settings = settings,
@@ -354,7 +354,12 @@ private fun FreefallTopBar(
                             color = extra.amber,
                         )
                         Text(
-                            text = if (session.phase == SessionPhase.CONNECTING) "正在连接" else "已暂停",
+                            text =
+                                when {
+                                    session.phase == SessionPhase.CONNECTING -> "正在连接"
+                                    session.screenless -> "纯对话"
+                                    else -> "已暂停"
+                                },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -463,9 +468,16 @@ private fun ReadyAndSetupContent(
     } else if (!screenControl.ready) {
         BorderedCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("启用屏幕控制", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Freefall 使用 Shizuku（推荐）或本地 Portal 来读取屏幕并执行点击。",
+                    if (settings.provider == AiProvider.CHATGPT) "启用屏幕控制" else "（可选）启用屏幕控制",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    if (settings.provider == AiProvider.CHATGPT) {
+                        "Freefall 使用 Shizuku（推荐）或本地 Portal 来读取屏幕并执行点击。"
+                    } else {
+                        "不启用也能纯文字或语音对话，并可按应用名打开应用；要让 AI 看屏幕、点击和滑动，请启用 Shizuku（推荐）或本地 Portal。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -771,6 +783,7 @@ private fun SignInCard(
 private fun ActiveSessionContent(
     session: SessionUiState,
     engineLabel: String,
+    screenless: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     BorderedCard {
@@ -779,7 +792,12 @@ private fun ActiveSessionContent(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = if (session.phase == SessionPhase.CONNECTING) "正在连接…" else "共享已暂停",
+                text =
+                    when {
+                        session.phase == SessionPhase.CONNECTING -> "正在连接…"
+                        screenless -> "纯对话模式"
+                        else -> "共享已暂停"
+                    },
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
@@ -789,10 +807,10 @@ private fun ActiveSessionContent(
             )
             Text(
                 text =
-                    if (session.phase == SessionPhase.CONNECTING) {
-                        session.statusLine.ifBlank { "正在连接…" }
-                    } else {
-                        "当 Freefall 在前台时，AI 看不到屏幕也听不到您。点击“继续”或发送追问即可返回目标应用。"
+                    when {
+                        session.phase == SessionPhase.CONNECTING -> session.statusLine.ifBlank { "正在连接…" }
+                        screenless -> "未启用 Shizuku / Portal：AI 可以回答问题和按名称打开应用，但看不到屏幕，不能点击或滑动。"
+                        else -> "当 Freefall 在前台时，AI 看不到屏幕也听不到您。点击“继续”或发送追问即可返回目标应用。"
                     },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,

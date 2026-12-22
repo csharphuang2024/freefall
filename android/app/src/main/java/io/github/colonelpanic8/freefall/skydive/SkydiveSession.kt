@@ -59,6 +59,9 @@ interface SkydiveSession {
     /** True when DeepSeek or a local GGUF model drives this session instead of OpenAI Skydive. */
     val isLocalAi: Boolean get() = false
 
+    /** True for a text-only chat session that runs without screen capture or phone input. */
+    val isScreenlessChat: Boolean get() = false
+
     /** Why the user cannot be heard, or null while the microphone is streaming. */
     val microphoneProblem: String? get() = "此会话没有麦克风。"
 
