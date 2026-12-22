@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import io.github.colonelpanic8.freefall.ai.AiBridge
@@ -250,10 +251,16 @@ internal class AndroidSkydiveSession(
                     put("package", info.packageName)
                     put("class", info.className)
                 }
-            val viaShell = runCatching { route.transport.command(PortalCommand("app/start", params)) }.isSuccess
-            if (viaShell) return true
+            val shell = runCatching { route.transport.command(PortalCommand("app/start", params)) }
+            if (shell.isSuccess) {
+                Log.d("FreefallApps", "launched ${info.packageName}/${info.className} via ${route.name}")
+                return true
+            }
+            Log.w("FreefallApps", "shell launch failed: ${shell.exceptionOrNull()?.message}")
         }
-        return appLauncher.launch(info)
+        val started = appLauncher.launch(info)
+        Log.d("FreefallApps", "launch ${info.packageName} via startActivity: $started")
+        return started
     }
 
     private suspend fun observeScreen(): AiObservation {

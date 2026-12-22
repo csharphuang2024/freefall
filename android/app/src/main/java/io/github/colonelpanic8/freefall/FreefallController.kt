@@ -13,6 +13,7 @@ import io.github.colonelpanic8.freefall.auth.ChatGptAccountStore
 import io.github.colonelpanic8.freefall.auth.ChatGptSignIn
 import io.github.colonelpanic8.freefall.auth.SignInState
 import io.github.colonelpanic8.freefall.ai.AiConfig
+import io.github.colonelpanic8.freefall.ai.LocalLlama
 import io.github.colonelpanic8.freefall.auth.SubscriptionAccess
 import io.github.colonelpanic8.freefall.data.AiProvider
 import io.github.colonelpanic8.freefall.data.ModelImportState
@@ -156,11 +157,20 @@ class FreefallController(
             }
         }
 
+    fun changeProvider(provider: AiProvider) {
+        endSession()
+        settings.setProvider(provider)
+        if (provider != AiProvider.LOCAL_GGUF) {
+            scope.launch(Dispatchers.IO) { runCatching { LocalLlama.unload() } }
+        }
+    }
+
     fun importLocalModel(uri: Uri) {
         scope.launch {
             mutableModelImport.value = ModelImportState.Busy(null)
             try {
                 val imported = withContext(Dispatchers.IO) { copyLocalModel(uri) }
+                withContext(Dispatchers.IO) { runCatching { LocalLlama.unload() } }
                 settings.setLocalModel(imported.path, imported.name)
                 mutableModelImport.value = ModelImportState.Done(imported.name)
             } catch (error: CancellationException) {
@@ -330,8 +340,8 @@ class FreefallController(
         val providerName =
             when (settings.current.provider) {
                 AiProvider.CHATGPT -> "ChatGPT"
-                AiProvider.DEEPSEEK -> "DeepSeek"
-                AiProvider.LOCAL_GGUF -> "本地模型"
+                AiProvider.DEEPSEEK -> "DeepSeek · ${settings.current.deepSeekModel.take(18)}"
+                AiProvider.LOCAL_GGUF -> "本地模型 · ${settings.current.localModelName.substringBeforeLast('.').take(16)}"
             }
         val title =
             when {

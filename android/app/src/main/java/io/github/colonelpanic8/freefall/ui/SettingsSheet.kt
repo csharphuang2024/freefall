@@ -161,7 +161,25 @@ internal fun SettingsSheet(
                         AiProvider.LOCAL_GGUF.name to "本地 GGUF",
                     ),
                 selected = settings.provider.name,
-                onSelect = { onProviderChange(AiProvider.valueOf(it)) },
+                onSelect = { value ->
+                    val provider = AiProvider.valueOf(value)
+                    onProviderChange(provider)
+                    Toast.makeText(
+                        context,
+                        "已切换为 ${providerSummary(settings.copy(provider = provider))}，下次会话生效",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+            Text(
+                text = "当前生效：${providerSummary(settings)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "切换引擎或修改模型配置会自动结束当前会话，新配置从下一次会话开始生效。语音输入使用 DeepSeek 语音识别（需要填写 DeepSeek API Key）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             when (settings.provider) {

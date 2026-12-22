@@ -43,7 +43,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf("-DANDROID_STL=c++_static")
             }
         }
     }
@@ -73,15 +73,20 @@ android {
             signingConfig = signingConfigs.getByName("cnDebug")
         }
         release {
+            // Keep the same package id as the CN debug build so it updates in place and keeps data.
+            applicationIdSuffix = ".debug"
             isMinifyEnabled = minifyRelease
             isShrinkResources = minifyRelease
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (configuredSigningValues.isNotEmpty()) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig =
+                if (configuredSigningValues.isNotEmpty()) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("cnDebug")
+                }
         }
     }
 

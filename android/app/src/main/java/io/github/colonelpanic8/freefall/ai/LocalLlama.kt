@@ -15,6 +15,7 @@ internal object LocalLlama {
     private var loadedPath = ""
     private var loadedContext = 0
     private var loadedThreads = 0
+    private var loadedStamp = 0L
 
     @Synchronized
     fun generate(
@@ -47,20 +48,31 @@ internal object LocalLlama {
         contextSize: Int,
         threads: Int,
     ) {
-        if (handle != 0L && modelPath == loadedPath && contextSize == loadedContext && threads == loadedThreads) return
+        val file = File(modelPath)
+        if (!file.isFile) throw IOException("找不到 GGUF 模型文件，请在设置中重新选择。")
+        val absolutePath = file.absolutePath
+        val stamp = file.length() * 31L + file.lastModified()
+        if (handle != 0L &&
+            absolutePath == loadedPath &&
+            contextSize == loadedContext &&
+            threads == loadedThreads &&
+            stamp == loadedStamp
+        ) {
+            return
+        }
         if (handle != 0L) {
             nativeFree(handle)
             handle = 0L
             loadedPath = ""
+            loadedStamp = 0L
         }
-        val file = File(modelPath)
-        if (!file.isFile) throw IOException("找不到 GGUF 模型文件，请在设置中重新选择。")
-        val loaded = nativeLoadModel(file.absolutePath, contextSize, threads, 0)
+        val loaded = nativeLoadModel(absolutePath, contextSize, threads, 0)
         if (loaded == 0L) throw IOException("无法加载 GGUF 模型，请确认文件完整且为有效的 GGUF 模型。")
         handle = loaded
-        loadedPath = file.absolutePath
+        loadedPath = absolutePath
         loadedContext = contextSize
         loadedThreads = threads
+        loadedStamp = stamp
     }
 
     @Synchronized
@@ -69,6 +81,7 @@ internal object LocalLlama {
             nativeFree(handle)
             handle = 0L
             loadedPath = ""
+            loadedStamp = 0L
         }
     }
 

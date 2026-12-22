@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -83,6 +84,7 @@ import io.github.colonelpanic8.freefall.data.OverlayRestMode
 import io.github.colonelpanic8.freefall.data.SettingsSnapshot
 import io.github.colonelpanic8.freefall.data.ThemeMode
 import io.github.colonelpanic8.freefall.skydive.SessionPhase
+import io.github.colonelpanic8.freefall.ui.VoiceState
 
 internal fun providerLabel(provider: AiProvider): String =
     when (provider) {
@@ -103,6 +105,13 @@ internal fun providerReady(
 
 internal fun effortLabel(effort: String): String = FreefallSettings.EFFORT_LABELS[effort] ?: effort
 
+internal fun providerSummary(settings: SettingsSnapshot): String =
+    when (settings.provider) {
+        AiProvider.CHATGPT -> "ChatGPT · ${effortLabel(settings.effort)}"
+        AiProvider.DEEPSEEK -> "DeepSeek API · ${settings.deepSeekModel.ifBlank { "未填写模型" }}"
+        AiProvider.LOCAL_GGUF -> "本地 GGUF · ${settings.localModelName.ifBlank { "未选择模型" }}"
+    }
+
 @Composable
 internal fun FreefallApp(
     session: SessionUiState,
@@ -114,6 +123,7 @@ internal fun FreefallApp(
     shizukuSupported: Boolean,
     settingsOpen: Boolean,
     modelImport: ModelImportState,
+    voiceState: VoiceState,
     onOpenSettings: () -> Unit,
     onCloseSettings: () -> Unit,
     onStartSignIn: () -> Unit,
@@ -184,7 +194,7 @@ internal fun FreefallApp(
                     }
 
                     if (session.active) {
-                        ActiveSessionContent(session = session)
+                        ActiveSessionContent(session = session, engineLabel = providerSummary(settings))
                     } else {
                         ReadyAndSetupContent(
                             settings = settings,
@@ -248,7 +258,13 @@ internal fun FreefallApp(
                         }
                     }
 
-                    if (session.active || ready) {
+                    when (val voice = voiceState) {
+                        is VoiceState.Recording -> VoiceStatusCard(voice)
+                        VoiceState.Transcribing -> VoiceTranscribingCard()
+                        VoiceState.Idle -> Unit
+                    }
+
+                    if (session.active || ready || voiceState !is VoiceState.Idle) {
                         ComposerBar(
                             draft = draft,
                             onDraftChange = { draft = it },
@@ -261,6 +277,7 @@ internal fun FreefallApp(
                                 }
                             },
                             onDictate = onDictate,
+                            voiceState = voiceState,
                         )
                     }
                 }
@@ -411,6 +428,28 @@ private fun ReadyAndSetupContent(
                 if (!canDrawOverlay && Build.VERSION.SDK_INT >= 26) context.openOverlayPermissionSettings() else onOpenSettings()
             },
         )
+    }
+
+    BorderedCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LeadGlyph(
+                if (readyProvider) LeadGlyphKind.FILLED else LeadGlyphKind.RING,
+                if (readyProvider) colors.primary else extra.amber,
+            )
+            Column(Modifier.weight(1f)) {
+                Text("当前使用引擎", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text(providerSummary(settings), style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                if (readyProvider) "已生效" else "未配置",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (readyProvider) colors.primary else extra.amber,
+            )
+        }
     }
 
     if (!readyProvider) {
@@ -729,7 +768,10 @@ private fun SignInCard(
 }
 
 @Composable
-private fun ActiveSessionContent(session: SessionUiState) {
+private fun ActiveSessionContent(
+    session: SessionUiState,
+    engineLabel: String,
+) {
     val colors = MaterialTheme.colorScheme
     BorderedCard {
         Column(
@@ -739,6 +781,11 @@ private fun ActiveSessionContent(session: SessionUiState) {
             Text(
                 text = if (session.phase == SessionPhase.CONNECTING) "正在连接…" else "共享已暂停",
                 style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                text = "当前引擎：$engineLabel",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.primary,
             )
             Text(
                 text =
@@ -893,6 +940,7 @@ private fun ComposerBar(
     placeholder: String,
     onSend: () -> Unit,
     onDictate: () -> Unit,
+    voiceState: VoiceState,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -918,23 +966,128 @@ private fun ComposerBar(
                 ),
         )
         val hasText = draft.isNotBlank()
+        val recording = voiceState is VoiceState.Recording
+        val transcribing = voiceState is VoiceState.Transcribing
         Surface(
             onClick = if (hasText) onSend else onDictate,
+            enabled = !transcribing,
             shape = CircleShape,
-            color = if (hasText) colors.primary else colors.surfaceContainerHigh,
-            border = if (hasText) null else BorderStroke(1.dp, colors.outlineVariant),
-            modifier = Modifier.size(48.dp),
+            color =
+                when {
+                    recording -> colors.error
+                    hasText -> colors.primary
+                    else -> colors.surfaceContainerHigh
+                },
+            border = if (hasText || recording) null else BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.size(52.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (hasText) SendIcon else DictateIcon,
-                    contentDescription = if (hasText) "发送" else "语音识别",
-                    tint = if (hasText) colors.onPrimary else colors.onSurface,
-                    modifier = Modifier.size(20.dp),
+                when {
+                    transcribing -> {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
+                    }
+
+                    recording -> {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White),
+                        )
+                    }
+
+                    hasText -> {
+                        Icon(
+                            imageVector = SendIcon,
+                            contentDescription = "发送",
+                            tint = colors.onPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    else -> {
+                        Icon(
+                            imageVector = DictateIcon,
+                            contentDescription = "语音输入",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceStatusCard(state: VoiceState.Recording) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.errorContainer,
+        border = BorderStroke(1.dp, colors.error),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(colors.error))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = "正在录音  ${formatVoiceDuration(state.elapsedMs)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onErrorContainer,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(18) { index ->
+                        val threshold = (index + 1) / 18f
+                        val active = state.level >= threshold * 0.75f
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(4.dp)
+                                    .height((6 + (index % 5) * 2).dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (active) colors.error else colors.onErrorContainer.copy(alpha = 0.25f)),
+                        )
+                    }
+                }
+                Text(
+                    text = "再次点击右侧红色按钮停止并识别",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onErrorContainer,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun VoiceTranscribingCard() {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("正在识别语音…", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+private fun formatVoiceDuration(elapsedMs: Long): String {
+    val seconds = (elapsedMs / 1000).coerceAtLeast(0)
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
 
 private fun copyText(

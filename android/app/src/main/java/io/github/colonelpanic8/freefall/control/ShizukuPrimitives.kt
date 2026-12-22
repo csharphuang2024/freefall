@@ -3,7 +3,6 @@ package io.github.colonelpanic8.freefall.control
 import android.app.UiAutomation
 import android.graphics.Rect
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
 import android.view.InputDevice
@@ -116,7 +115,7 @@ internal object ShizukuPrimitives {
                 val packageName = params.string("package")
                 val className = params.string("class")
                 require(componentPattern.matches(packageName) && componentPattern.matches(className)) { "Invalid app component" }
-                startApp(automation, packageName, className)
+                startApp(packageName, className)
             }
 
             else -> {
@@ -370,21 +369,29 @@ internal object ShizukuPrimitives {
     }
 
     private fun startApp(
-        automation: UiAutomation,
         packageName: String,
         className: String,
     ) {
         val fullClass = if (className.startsWith(".")) packageName + className else className
-        val command = "am start -n '" + packageName + "/" + fullClass + "'"
-        val output =
-            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
-                .bufferedReader()
-                .use { it.readText() }
-        if (output.contains("Error", ignoreCase = true) ||
+        val component = packageName + "/" + fullClass
+        val process =
+            try {
+                ProcessBuilder("/system/bin/am", "start", "-n", component)
+                    .redirectErrorStream(true)
+                    .also { it.environment()["PATH"] = "/system/bin:/system/xbin:/vendor/bin" }
+                    .start()
+            } catch (error: Exception) {
+                throw Failure("无法启动应用：${error.message ?: "启动进程失败"}")
+            }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exit = process.waitFor()
+        if (exit != 0 ||
+            output.contains("Error", ignoreCase = true) ||
             output.contains("Exception") ||
-            output.contains("does not exist", ignoreCase = true)
+            output.contains("does not exist", ignoreCase = true) ||
+            output.contains("错误")
         ) {
-            throw Failure("无法启动应用：${output.trim().take(160)}")
+            throw Failure("无法启动应用：${output.trim().take(200)}")
         }
     }
 

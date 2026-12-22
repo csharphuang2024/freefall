@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Chinese debug APK with embedded llama.cpp
+    name: Build Chinese release APK with embedded llama.cpp
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -37,14 +37,17 @@ jobs:
         with:
           packages: ""
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug
+        env:
+          FREEFALL_VERSION_CODE: "3002"
+          FREEFALL_VERSION_NAME: "0.6.0-cn"
+        run: ./gradlew --no-daemon :app:assembleRelease
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: freefall-cn-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: freefall-cn-release
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14

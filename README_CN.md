@@ -12,7 +12,7 @@
 
 ## 使用步骤
 
-1. 安装 APK（构建产物为 debug 签名，包名 `io.github.colonelpanic8.freefall.debug`）。
+1. 安装 APK（构建产物为已签名 release 版，不显示“可调试应用/16KB 对齐”系统提示，包名仍为 `io.github.colonelpanic8.freefall.debug`，可直接覆盖旧版并保留数据）。
 2. 打开 Freefall，点右上角设置。
 3. 在「AI 引擎」选择 DeepSeek 或本地 GGUF：
    - **DeepSeek**：填入 API Key，确认接口地址和模型名称后点「保存 DeepSeek 配置」。
@@ -24,6 +24,6 @@
 
 - DeepSeek 官方文本模型和内置 GGUF 均为文本推理，默认不发送截图，而是通过 Shizuku 读取界面控件树（文本模型无法理解游戏/纯图片界面）。DeepSeek 设置中可手动开启「发送屏幕截图」，仅当所填接口/模型支持图片输入时可用。
 - 本地 GGUF 为纯文本模型（暂不支持多模态图片/视觉）；推荐使用支持中文指令和 JSON 输出的模型（Qwen3 等）。本地推理速度取决于手机 CPU、模型大小和上下文长度。
-- 实时麦克风串流仅适用于原 ChatGPT 模式；DeepSeek / 本地 GGUF 模式使用文字输入或系统语音识别按钮。
-- 语音按钮使用系统 `SpeechRecognizer`（`RECOGNIZE_SPEECH` 界面不存在时不再报“未安装应用”）。部分机型（如荣耀）自带的语音服务不向第三方应用开放，应用会自动尝试其他可用的语音识别服务；若仍不可用，请先点击输入框，再用输入法键盘上的语音输入按钮，或在系统设置 → 语音输入中切换可用的语音识别服务。
+- 实时麦克风串流仅适用于原 ChatGPT 模式；DeepSeek / 本地 GGUF 模式的右下角语音按钮改为应用内直接录音（16 kHz WAV），录音时显示红色录音条、计时和音量条，停止后调用 DeepSeek 语音识别接口（`/v1/tools/asr`）转文字并发送。语音转文字需要设置里保存有效的 DeepSeek API Key（即使当前对话模型选择本地 GGUF 也可使用）；如未填写会明确提示。
+- 语音按钮不再依赖系统 `SpeechRecognizer` / 荣耀语音服务（本机不支持第三方调用），改为应用自己录音并上传 DeepSeek ASR；这样不再出现“未安装语音识别应用”或“没有麦克风权限”的误报。
 - 内置 llama.cpp 版本固定为 v1.2.0；云端构建工作流 `.github/workflows/android-cn.yml` 会自动拉取源码并用 NDK 编译 arm64-v8a。本地构建前可先执行 `scripts/android/fetch-llama.sh`。
