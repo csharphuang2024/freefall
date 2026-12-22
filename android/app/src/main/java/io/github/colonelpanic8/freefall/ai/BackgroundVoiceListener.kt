@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -60,7 +61,7 @@ internal class BackgroundVoiceListener(
     private suspend fun loop() {
         try {
             while (running) {
-                if (!isActive) break
+                if (!currentCoroutineContext().isActive) break
                 if (backgroundSince.value == null) {
                     onListeningChanged(false)
                     delay(250)
@@ -110,7 +111,7 @@ internal class BackgroundVoiceListener(
                 delay(500)
                 return
             }
-            while (running && isActive && backgroundSince.value != null) {
+            while (running && currentCoroutineContext().isActive && backgroundSince.value != null) {
                 val read = audio.read(chunk, 0, chunk.size)
                 if (read <= 0) continue
                 val bytes = toBytes(chunk, read)
