@@ -3,6 +3,7 @@ package io.github.colonelpanic8.freefall.control
 import android.app.UiAutomation
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
 import android.view.InputDevice
@@ -31,6 +32,7 @@ internal object ShizukuPrimitives {
     private const val MAX_UI_NODES = 220
     private const val MAX_UI_CHARS = 20_000
     private val allowedGlobals = setOf(1, 2, 4, 8)
+    private val componentPattern = Regex("[A-Za-z0-9_.$]+")
     private val allowedKeys =
         setOf(
             KeyEvent.KEYCODE_ENTER,
@@ -108,6 +110,13 @@ internal object ShizukuPrimitives {
                     String(Base64.decode(params.string("base64_text"), Base64.DEFAULT), Charsets.UTF_8),
                     params.getValue("clear").jsonPrimitive.boolean,
                 )
+            }
+
+            "app/start" -> {
+                val packageName = params.string("package")
+                val className = params.string("class")
+                require(componentPattern.matches(packageName) && componentPattern.matches(className)) { "Invalid app component" }
+                startApp(automation, packageName, className)
             }
 
             else -> {
@@ -358,6 +367,25 @@ internal object ShizukuPrimitives {
         val field = focused ?: throw Failure("没有聚焦的输入框，无法输入这段文字")
         val existing = field.text?.toString().orEmpty()
         setFieldText(field, existing + text)
+    }
+
+    private fun startApp(
+        automation: UiAutomation,
+        packageName: String,
+        className: String,
+    ) {
+        val fullClass = if (className.startsWith(".")) packageName + className else className
+        val command = "am start -n '" + packageName + "/" + fullClass + "'"
+        val output =
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+                .bufferedReader()
+                .use { it.readText() }
+        if (output.contains("Error", ignoreCase = true) ||
+            output.contains("Exception") ||
+            output.contains("does not exist", ignoreCase = true)
+        ) {
+            throw Failure("无法启动应用：${output.trim().take(160)}")
+        }
     }
 
     private fun setFieldText(

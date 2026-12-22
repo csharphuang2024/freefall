@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,6 +40,8 @@ internal class AiBridge(
     private val observe: suspend () -> AiObservation,
     private val waitUntilBackground: suspend () -> Unit = {},
     private val isVisible: () -> Boolean = { true },
+    private val resolveApps: (String) -> List<LaunchableApp> = { emptyList() },
+    private val launchApp: suspend (LaunchableApp) -> Boolean = { false },
 ) : Closeable {
     val events = Channel<String>(Channel.UNLIMITED)
     private val inputs = Channel<String>(Channel.UNLIMITED)
@@ -187,6 +190,15 @@ internal class AiBridge(
         goal: String,
         history: ArrayDeque<String>,
     ): String? {
+        waitUntilBackground()
+        if (!closed) {
+            val simpleApp = simpleOpenAppRequest(goal)
+            if (simpleApp != null && launchApp(simpleApp)) {
+                delay(900)
+                emitLabel("已打开「${simpleApp.label}」。")
+                return null
+            }
+        }
         var step = 0
         var invalidReplies = 0
         while (!closed && step < config.maxSteps) {
@@ -203,7 +215,14 @@ internal class AiBridge(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    emitError(error.message ?: "无法读取当前屏幕。")
+                    val reason = error.message ?: "无法读取当前屏幕。"
+                    if (reason.contains("禁止屏幕截图") &&
+                        history.any { it.startsWith("打开应用") && it.endsWith("成功") }
+                    ) {
+                        emitLabel("应用已打开，但当前画面禁止截图，我无法继续查看屏幕。")
+                        return null
+                    }
+                    emitError(reason)
                     return null
                 }
             val snapshot = parseUiSnapshot(observation.uiJson)
@@ -250,13 +269,41 @@ internal class AiBridge(
             if (parsed.say.isNotBlank()) emitLabel(parsed.say)
             inputs.tryReceive().getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
             var anyAction = false
+            var canFinish = parsed.done
             for (action in parsed.actions) {
                 inputs.tryReceive().getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
                 val type = action.str("type").orEmpty()
                 val description = describeAction(action)
+                if (isOpenAppType(type)) {
+                    val query = openAppQuery(action)
+                    if (query.isBlank()) {
+                        history += "$description：失败（没有指定应用名称）"
+                        canFinish = false
+                        while (history.size > config.maxHistoryLines) history.removeFirst()
+                        continue
+                    }
+                    val target = resolveApps(query).firstOrNull()
+                    if (target == null) {
+                        history += "打开应用「${query.take(40)}」：失败（手机上没有找到这个应用，请尝试准确的应用名称或包名）"
+                        canFinish = false
+                        while (history.size > config.maxHistoryLines) history.removeFirst()
+                        continue
+                    }
+                    anyAction = true
+                    val ok = launchApp(target)
+                    history += "打开应用「${target.label}」：${if (ok) "成功" else "失败"}"
+                    while (history.size > config.maxHistoryLines) history.removeFirst()
+                    if (ok) {
+                        delay(900)
+                    } else {
+                        canFinish = false
+                    }
+                    continue
+                }
                 val command = buildCommand(action)
                 if (command == null) {
                     history += "$description：无法执行（${if (type == "tap_text") "界面中未找到匹配文本" else "参数不合法或超出屏幕"}）"
+                    canFinish = false
                     while (history.size > config.maxHistoryLines) history.removeFirst()
                     continue
                 }
@@ -270,7 +317,7 @@ internal class AiBridge(
                 history += "$description：${if (ok) "成功" else "失败"}"
                 while (history.size > config.maxHistoryLines) history.removeFirst()
             }
-            if (parsed.done) {
+            if (canFinish && parsed.done) {
                 if (!anyAction && parsed.say.isBlank()) emitLabel("已完成。")
                 return null
             }
@@ -472,6 +519,26 @@ internal class AiBridge(
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    private fun isOpenAppType(type: String): Boolean =
+        type in setOf("open_app", "launch_app", "openapp", "app", "open")
+
+    private fun openAppQuery(action: JsonObject): String =
+        (action.str("name") ?: action.str("app") ?: action.str("text") ?: action.str("label") ?: action.str("package") ?: "").trim()
+
+    private fun simpleOpenAppRequest(goal: String): LaunchableApp? {
+        val cleaned = goal.trim().trimEnd('。', '！', '!', '.', '？', '?')
+        val patterns =
+            listOf(
+                Regex("^(?:请|帮我|麻烦你?|给我)?\\s*(?:打开|启动|开启|运行|进入|点开)\\s*(?:一下)?\\s*[「“\"']?([^「」“”\"'，,。.!！?？\\s]{1,20})[」”\"']?(?:这个)?(?:应用|app|App|APP)?$"),
+                Regex("^(?:please\\s+)?(?:open|launch|start)\\s+([^\\s]{1,20})$", RegexOption.IGNORE_CASE),
+            )
+        val match = patterns.firstNotNullOfOrNull { it.find(cleaned) } ?: return null
+        val query = match.groupValues[1].trim()
+        if (query.isEmpty()) return null
+        if (Regex("并|然后|再|把|将|关闭|搜索|发送|给|里面|中的|怎么|如何").containsMatchIn(query)) return null
+        return resolveApps(query).firstOrNull()
+    }
+
     private fun describeAction(action: JsonObject): String {
         val type = action.str("type").orEmpty()
         fun text(key: String, max: Int = 60): String = (action.str(key).orEmpty()).take(max)
@@ -491,6 +558,7 @@ internal class AiBridge(
             "scroll" -> "滚动「${action.str("direction") ?: "down"}」"
             "wait" -> "等待 ${action.intValue("ms") ?: 500} 毫秒"
             "draw" -> "标注「${text("text")}」(${action.intValue("x") ?: "?"}, ${action.intValue("y") ?: "?"})"
+            "open_app", "launch_app", "openapp", "app", "open" -> "打开应用「${openAppQuery(action).take(40)}」"
             else -> "动作「$type」"
         }
     }

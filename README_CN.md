@@ -6,6 +6,7 @@
 - **DeepSeek API 调用**：设置 → AI 引擎 → DeepSeek，可配置 API Key（Keystore 加密保存）、接口地址（默认 `https://api.deepseek.com`）、模型名称（`deepseek-chat` / `deepseek-reasoner`，也可填其他 OpenAI 兼容接口）。模型通过界面控件树理解当前屏幕，并用 JSON 动作控制手机（点击、点击文字、滑动、滚动、输入中文、按键、等待、屏幕标注）。
 - **本地 GGUF 模型**：APK 内置 llama.cpp（`libfreefall_llm.so`，arm64-v8a，CPU 推理），设置 → AI 引擎 → 本地 GGUF 中可直接选择手机上的 `.gguf` 文件并导入应用私有目录，随后离线加载，无需 Termux 或外部服务。可调上下文长度、CPU 线程数和最大回复 Token。
 - **界面控件树读取**：通过 Shizuku 的 UiAutomation 读取当前窗口文本/描述/可点击控件及坐标，供模型判断界面；点击文字动作会直接定位控件中心。
+- **直接按应用名打开应用**：新增 `open_app` 动作，通过 PackageManager 查询已安装应用（支持中文应用名、包名及常见别名，如「吃鸡/PUBG」→「和平精英」），无需在桌面找图标；简单的「打开××」指令可直接一步启动。
 - **中文输入支持**：对非 ASCII 文本，通过无障碍 `ACTION_SET_TEXT` 写入当前聚焦输入框。
 - **原 ChatGPT 模式保留**：仍可登录 ChatGPT 使用原版 Skydive WebRTC 实时会话。
 

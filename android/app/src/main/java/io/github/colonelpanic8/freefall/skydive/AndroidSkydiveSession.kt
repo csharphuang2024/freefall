@@ -13,6 +13,8 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import io.github.colonelpanic8.freefall.ai.AiBridge
+import io.github.colonelpanic8.freefall.ai.AppLauncher
+import io.github.colonelpanic8.freefall.ai.LaunchableApp
 import io.github.colonelpanic8.freefall.ai.AiConfig
 import io.github.colonelpanic8.freefall.ai.AiObservation
 import io.github.colonelpanic8.freefall.control.CaptureRejected
@@ -41,6 +43,8 @@ import kotlinx.coroutines.withContext
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 import org.webrtc.YuvHelper
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.ByteBuffer
 import kotlin.math.hypot
 
@@ -75,6 +79,7 @@ internal class AndroidSkydiveSession(
     private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
     private val app = context.applicationContext
     private val density = app.resources.displayMetrics.density
+    private val appLauncher by lazy { AppLauncher(app) }
 
     private var inkOverlay: SkydiveInkOverlay? = null
     private var hudOverlay: FreefallHudOverlay? = null
@@ -220,6 +225,8 @@ internal class AndroidSkydiveSession(
                         observe = { observeScreen() },
                         waitUntilBackground = { backgroundSince.filterNotNull().first() },
                         isVisible = { backgroundSince.value != null },
+                        resolveApps = { query -> appLauncher.resolve(query) },
+                        launchApp = { info -> launchApp(info) },
                     )
                 aiBridge = bridge
                 frameFor = backgroundSince.value
@@ -235,6 +242,19 @@ internal class AndroidSkydiveSession(
             announceListening = goal.isBlank()
             display
         }
+
+    private suspend fun launchApp(info: LaunchableApp): Boolean {
+        if (::route.isInitialized) {
+            val params =
+                buildJsonObject {
+                    put("package", info.packageName)
+                    put("class", info.className)
+                }
+            val viaShell = runCatching { route.transport.command(PortalCommand("app/start", params)) }.isSuccess
+            if (viaShell) return true
+        }
+        return appLauncher.launch(info)
+    }
 
     private suspend fun observeScreen(): AiObservation {
         checkScreen()
